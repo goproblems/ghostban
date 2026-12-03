@@ -878,6 +878,7 @@ export class GhostBan {
     const {
       canvas,
       analysisCanvas,
+      ownershipCanvas,
       board,
       cursorCanvas,
       markupCanvas,
@@ -899,6 +900,7 @@ export class GhostBan {
     const markupCtx = markupCanvas?.getContext('2d');
     const analysisCtx = analysisCanvas?.getContext('2d');
     const effectCtx = effectCanvas?.getContext('2d');
+    const ownershipCtx = ownershipCanvas?.getContext('2d');
     const visibleArea = zoom
       ? zoomedVisibleArea
       : [
@@ -966,6 +968,7 @@ export class GhostBan {
         cursorCtx?.setTransform(this.transMat);
         markupCtx?.setTransform(this.transMat);
         effectCtx?.setTransform(this.transMat);
+        ownershipCtx?.setTransform(this.transMat);
       } else {
         this.resetTransform();
       }
@@ -982,6 +985,7 @@ export class GhostBan {
     const {
       canvas,
       analysisCanvas,
+      ownershipCanvas,
       board,
       cursorCanvas,
       markupCanvas,
@@ -993,6 +997,7 @@ export class GhostBan {
     const markupCtx = markupCanvas?.getContext('2d');
     const analysisCtx = analysisCanvas?.getContext('2d');
     const effectCtx = effectCanvas?.getContext('2d');
+    const ownershipCtx = ownershipCanvas?.getContext('2d');
     this.transMat = new DOMMatrix();
     ctx?.resetTransform();
     boardCtx?.resetTransform();
@@ -1000,6 +1005,7 @@ export class GhostBan {
     cursorCtx?.resetTransform();
     markupCtx?.resetTransform();
     effectCtx?.resetTransform();
+    ownershipCtx?.resetTransform();
   }
 
   render() {
@@ -1227,9 +1233,10 @@ export class GhostBan {
 
     const {space, scaledPadding} = this.calcSpaceAndPadding();
     const {boardSize} = this.options;
+    const {visibleArea} = this;
 
-    for (let i = 0; i < boardSize; i++) {
-      for (let j = 0; j < boardSize; j++) {
+    for (let i = visibleArea[0][0]; i <= visibleArea[0][1]; i++) {
+      for (let j = visibleArea[1][0]; j <= visibleArea[1][1]; j++) {
         // row-major order
         const index = j * boardSize + i;
         const ownershipValue = ownership[index];

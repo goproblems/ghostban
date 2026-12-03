@@ -4618,8 +4618,9 @@ var GhostBan = /** @class */ (function () {
                 _this.clearOwnershipCanvas();
             var _d = _this.calcSpaceAndPadding(), space = _d.space, scaledPadding = _d.scaledPadding;
             var boardSize = _this.options.boardSize;
-            for (var i = 0; i < boardSize; i++) {
-                for (var j = 0; j < boardSize; j++) {
+            var visibleArea = _this.visibleArea;
+            for (var i = visibleArea[0][0]; i <= visibleArea[0][1]; i++) {
+                for (var j = visibleArea[1][0]; j <= visibleArea[1][1]; j++) {
                     // row-major order
                     var index = j * boardSize + i;
                     var ownershipValue = ownership[index];
@@ -5632,7 +5633,7 @@ var GhostBan = /** @class */ (function () {
     };
     GhostBan.prototype.zoomBoard = function (zoom) {
         if (zoom === void 0) { zoom = false; }
-        var _a = this, canvas = _a.canvas, analysisCanvas = _a.analysisCanvas, board = _a.board, cursorCanvas = _a.cursorCanvas, markupCanvas = _a.markupCanvas, effectCanvas = _a.effectCanvas;
+        var _a = this, canvas = _a.canvas, analysisCanvas = _a.analysisCanvas, ownershipCanvas = _a.ownershipCanvas, board = _a.board, cursorCanvas = _a.cursorCanvas, markupCanvas = _a.markupCanvas, effectCanvas = _a.effectCanvas;
         if (!canvas)
             return;
         var _b = this.options, boardSize = _b.boardSize, extent = _b.extent, padding = _b.padding, dynamicPadding = _b.dynamicPadding;
@@ -5644,6 +5645,7 @@ var GhostBan = /** @class */ (function () {
         var markupCtx = markupCanvas === null || markupCanvas === void 0 ? void 0 : markupCanvas.getContext('2d');
         var analysisCtx = analysisCanvas === null || analysisCanvas === void 0 ? void 0 : analysisCanvas.getContext('2d');
         var effectCtx = effectCanvas === null || effectCanvas === void 0 ? void 0 : effectCanvas.getContext('2d');
+        var ownershipCtx = ownershipCanvas === null || ownershipCanvas === void 0 ? void 0 : ownershipCanvas.getContext('2d');
         var visibleArea = zoom
             ? zoomedVisibleArea
             : [
@@ -5696,6 +5698,7 @@ var GhostBan = /** @class */ (function () {
                 cursorCtx === null || cursorCtx === void 0 ? void 0 : cursorCtx.setTransform(this.transMat);
                 markupCtx === null || markupCtx === void 0 ? void 0 : markupCtx.setTransform(this.transMat);
                 effectCtx === null || effectCtx === void 0 ? void 0 : effectCtx.setTransform(this.transMat);
+                ownershipCtx === null || ownershipCtx === void 0 ? void 0 : ownershipCtx.setTransform(this.transMat);
             }
             else {
                 this.resetTransform();
@@ -5709,13 +5712,14 @@ var GhostBan = /** @class */ (function () {
         this.zoomBoard(this.options.zoom);
     };
     GhostBan.prototype.resetTransform = function () {
-        var _a = this, canvas = _a.canvas, analysisCanvas = _a.analysisCanvas, board = _a.board, cursorCanvas = _a.cursorCanvas, markupCanvas = _a.markupCanvas, effectCanvas = _a.effectCanvas;
+        var _a = this, canvas = _a.canvas, analysisCanvas = _a.analysisCanvas, ownershipCanvas = _a.ownershipCanvas, board = _a.board, cursorCanvas = _a.cursorCanvas, markupCanvas = _a.markupCanvas, effectCanvas = _a.effectCanvas;
         var ctx = canvas === null || canvas === void 0 ? void 0 : canvas.getContext('2d');
         var boardCtx = board === null || board === void 0 ? void 0 : board.getContext('2d');
         var cursorCtx = cursorCanvas === null || cursorCanvas === void 0 ? void 0 : cursorCanvas.getContext('2d');
         var markupCtx = markupCanvas === null || markupCanvas === void 0 ? void 0 : markupCanvas.getContext('2d');
         var analysisCtx = analysisCanvas === null || analysisCanvas === void 0 ? void 0 : analysisCanvas.getContext('2d');
         var effectCtx = effectCanvas === null || effectCanvas === void 0 ? void 0 : effectCanvas.getContext('2d');
+        var ownershipCtx = ownershipCanvas === null || ownershipCanvas === void 0 ? void 0 : ownershipCanvas.getContext('2d');
         this.transMat = new DOMMatrix();
         ctx === null || ctx === void 0 ? void 0 : ctx.resetTransform();
         boardCtx === null || boardCtx === void 0 ? void 0 : boardCtx.resetTransform();
@@ -5723,6 +5727,7 @@ var GhostBan = /** @class */ (function () {
         cursorCtx === null || cursorCtx === void 0 ? void 0 : cursorCtx.resetTransform();
         markupCtx === null || markupCtx === void 0 ? void 0 : markupCtx.resetTransform();
         effectCtx === null || effectCtx === void 0 ? void 0 : effectCtx.resetTransform();
+        ownershipCtx === null || ownershipCtx === void 0 ? void 0 : ownershipCtx.resetTransform();
     };
     GhostBan.prototype.render = function () {
         var mat = this.mat;

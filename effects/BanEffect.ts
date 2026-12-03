@@ -1,76 +1,42 @@
 import EffectBase from './EffectBase';
-import {encode} from 'js-base64';
 
-const banSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-ban" viewBox="0 0 16 16">
-  <path d="M15 8a6.97 6.97 0 0 0-1.71-4.584l-9.874 9.875A7 7 0 0 0 15 8M2.71 12.584l9.874-9.875a7 7 0 0 0-9.874 9.874ZM16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0"/>
-</svg>`;
+const BAN_ICON_PATH =
+  'M15 8a6.97 6.97 0 0 0-1.71-4.584l-9.874 9.875A7 7 0 0 0 15 8M2.71 12.584l9.874-9.875a7 7 0 0 0-9.874 9.874ZM16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0';
+const BAN_ICON_VIEWBOX_SIZE = 16;
+const FADE_IN_DURATION = 200;
+const HOLD_DURATION = 400;
+const FADE_OUT_DURATION = 150;
+const ANIMATION_DURATION = FADE_IN_DURATION + HOLD_DURATION + FADE_OUT_DURATION;
 
 export class BanEffect extends EffectBase {
-  private img = new Image();
-  private alpha = 0;
-  private fadeInDuration = 200;
-  private fadeOutDuration = 150;
-  private stayDuration = 400;
-  private startTime = performance.now();
-
-  private isFadingOut = false;
-
-  constructor(
-    protected ctx: CanvasRenderingContext2D,
-    protected x: number,
-    protected y: number,
-    protected size: number,
-    protected ki: number
-  ) {
-    super(ctx, x, y, size, ki);
-
-    // Convert SVG string to a data URL
-    const svgBlob = new Blob([banSvg], {type: 'image/svg+xml'});
-
-    const svgDataUrl = `data:image/svg+xml;base64,${encode(banSvg)}`;
-
-    this.img = new Image();
-    this.img.src = svgDataUrl;
-  }
+  private readonly path = new Path2D(BAN_ICON_PATH);
+  private readonly startTime = performance.now();
 
   play = () => {
-    if (!this.img.complete) {
-      return;
-    }
+    const {ctx, x, y, size} = this;
+    const left = x - size / 2;
+    const top = y - size / 2;
+    const elapsed = performance.now() - this.startTime;
+    const remaining = ANIMATION_DURATION - elapsed;
 
-    const {ctx, x, y, size, img, fadeInDuration, fadeOutDuration} = this;
+    // Include antialiased pixels at fractional zoom boundaries.
+    const clearPadding = 1 / ctx.getTransform().a;
+    const clearSize = size + 2 * clearPadding;
+    ctx.clearRect(left - clearPadding, top - clearPadding, clearSize, clearSize);
+    if (remaining <= 0) return;
 
-    const now = performance.now();
-
-    if (!this.startTime) {
-      this.startTime = now;
-    }
-
-    ctx.clearRect(x - size / 2, y - size / 2, size, size);
-    ctx.globalAlpha = this.alpha;
-    ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
-    ctx.globalAlpha = 1;
-
-    const elapsed = now - this.startTime;
-
-    if (!this.isFadingOut) {
-      this.alpha = Math.min(elapsed / fadeInDuration, 1);
-      if (elapsed >= fadeInDuration) {
-        this.alpha = 1;
-        setTimeout(() => {
-          this.isFadingOut = true;
-          this.startTime = performance.now();
-        }, this.stayDuration);
-      }
-    } else {
-      const fadeElapsed = now - this.startTime;
-      this.alpha = Math.max(1 - fadeElapsed / fadeOutDuration, 0);
-      if (fadeElapsed >= fadeOutDuration) {
-        this.alpha = 0;
-        ctx.clearRect(x - size / 2, y - size / 2, size, size);
-        return;
-      }
-    }
+    const scale = size / BAN_ICON_VIEWBOX_SIZE;
+    ctx.save();
+    ctx.globalAlpha = Math.min(
+      1,
+      elapsed / FADE_IN_DURATION,
+      remaining / FADE_OUT_DURATION
+    );
+    ctx.translate(left, top);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#000';
+    ctx.fill(this.path);
+    ctx.restore();
 
     requestAnimationFrame(this.play);
   };
