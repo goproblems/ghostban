@@ -1473,12 +1473,15 @@ export class GhostBan {
   };
 
   drawBan = (board = this.board) => {
-    const {theme, themeResources, padding} = this.options;
+    const {theme, themeResources} = this.options;
     if (board) {
       board.style.borderRadius = '2px';
       const ctx = board.getContext('2d');
       if (ctx) {
         setImageSmoothingQuality(ctx);
+        ctx.save();
+        // The background covers the full canvas at every zoom and offset.
+        ctx.resetTransform();
         if (
           theme === Theme.BlackAndWhite ||
           theme === Theme.Flat ||
@@ -1492,12 +1495,6 @@ export class GhostBan {
           ctx.fillStyle = this.getThemeProperty(
             ThemePropertyKey.BoardBackgroundColor
           );
-          // ctx.fillRect(
-          //   -padding,
-          //   -padding,
-          //   board.width + padding,
-          //   board.height + padding
-          // );
           ctx.fillRect(0, 0, board.width, board.height);
         } else {
           const boardPixelSize = board.width;
@@ -1522,6 +1519,7 @@ export class GhostBan {
             }
           }
         }
+        ctx.restore();
       }
     }
   };

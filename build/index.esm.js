@@ -8,7 +8,6 @@
 
 import { __spreadArray, __read, __values, __extends, __assign, __rest } from 'tslib';
 import SparkMD5 from 'spark-md5';
-import { encode } from 'js-base64';
 
 /**
  * Sort an array using the merge sort algorithm.
@@ -4072,63 +4071,40 @@ var EffectBase = /** @class */ (function () {
     return EffectBase;
 }());
 
-var banSvg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" fill=\"currentColor\" class=\"bi bi-ban\" viewBox=\"0 0 16 16\">\n  <path d=\"M15 8a6.97 6.97 0 0 0-1.71-4.584l-9.874 9.875A7 7 0 0 0 15 8M2.71 12.584l9.874-9.875a7 7 0 0 0-9.874 9.874ZM16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0\"/>\n</svg>";
+var BAN_ICON_PATH = 'M15 8a6.97 6.97 0 0 0-1.71-4.584l-9.874 9.875A7 7 0 0 0 15 8M2.71 12.584l9.874-9.875a7 7 0 0 0-9.874 9.874ZM16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0';
+var BAN_ICON_VIEWBOX_SIZE = 16;
+var FADE_IN_DURATION = 200;
+var HOLD_DURATION = 400;
+var FADE_OUT_DURATION = 150;
+var ANIMATION_DURATION = FADE_IN_DURATION + HOLD_DURATION + FADE_OUT_DURATION;
 var BanEffect = /** @class */ (function (_super) {
     __extends(BanEffect, _super);
-    function BanEffect(ctx, x, y, size, ki) {
-        var _this = _super.call(this, ctx, x, y, size, ki) || this;
-        _this.ctx = ctx;
-        _this.x = x;
-        _this.y = y;
-        _this.size = size;
-        _this.ki = ki;
-        _this.img = new Image();
-        _this.alpha = 0;
-        _this.fadeInDuration = 200;
-        _this.fadeOutDuration = 150;
-        _this.stayDuration = 400;
+    function BanEffect() {
+        var _this = _super.apply(this, __spreadArray([], __read(arguments), false)) || this;
+        _this.path = new Path2D(BAN_ICON_PATH);
         _this.startTime = performance.now();
-        _this.isFadingOut = false;
         _this.play = function () {
-            if (!_this.img.complete) {
+            var _a = _this, ctx = _a.ctx, x = _a.x, y = _a.y, size = _a.size;
+            var left = x - size / 2;
+            var top = y - size / 2;
+            var elapsed = performance.now() - _this.startTime;
+            var remaining = ANIMATION_DURATION - elapsed;
+            // Include antialiased pixels at fractional zoom boundaries.
+            var clearPadding = 1 / ctx.getTransform().a;
+            var clearSize = size + 2 * clearPadding;
+            ctx.clearRect(left - clearPadding, top - clearPadding, clearSize, clearSize);
+            if (remaining <= 0)
                 return;
-            }
-            var _a = _this, ctx = _a.ctx, x = _a.x, y = _a.y, size = _a.size, img = _a.img, fadeInDuration = _a.fadeInDuration, fadeOutDuration = _a.fadeOutDuration;
-            var now = performance.now();
-            if (!_this.startTime) {
-                _this.startTime = now;
-            }
-            ctx.clearRect(x - size / 2, y - size / 2, size, size);
-            ctx.globalAlpha = _this.alpha;
-            ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
-            ctx.globalAlpha = 1;
-            var elapsed = now - _this.startTime;
-            if (!_this.isFadingOut) {
-                _this.alpha = Math.min(elapsed / fadeInDuration, 1);
-                if (elapsed >= fadeInDuration) {
-                    _this.alpha = 1;
-                    setTimeout(function () {
-                        _this.isFadingOut = true;
-                        _this.startTime = performance.now();
-                    }, _this.stayDuration);
-                }
-            }
-            else {
-                var fadeElapsed = now - _this.startTime;
-                _this.alpha = Math.max(1 - fadeElapsed / fadeOutDuration, 0);
-                if (fadeElapsed >= fadeOutDuration) {
-                    _this.alpha = 0;
-                    ctx.clearRect(x - size / 2, y - size / 2, size, size);
-                    return;
-                }
-            }
+            var scale = size / BAN_ICON_VIEWBOX_SIZE;
+            ctx.save();
+            ctx.globalAlpha = Math.min(1, elapsed / FADE_IN_DURATION, remaining / FADE_OUT_DURATION);
+            ctx.translate(left, top);
+            ctx.scale(scale, scale);
+            ctx.fillStyle = '#000';
+            ctx.fill(_this.path);
+            ctx.restore();
             requestAnimationFrame(_this.play);
         };
-        // Convert SVG string to a data URL
-        new Blob([banSvg], { type: 'image/svg+xml' });
-        var svgDataUrl = "data:image/svg+xml;base64,".concat(encode(banSvg));
-        _this.img = new Image();
-        _this.img.src = svgDataUrl;
         return _this;
     }
     return BanEffect;
@@ -4787,12 +4763,15 @@ var GhostBan = /** @class */ (function () {
         };
         this.drawBan = function (board) {
             if (board === void 0) { board = _this.board; }
-            var _a = _this.options, theme = _a.theme, themeResources = _a.themeResources; _a.padding;
+            var _a = _this.options, theme = _a.theme, themeResources = _a.themeResources;
             if (board) {
                 board.style.borderRadius = '2px';
                 var ctx = board.getContext('2d');
                 if (ctx) {
                     setImageSmoothingQuality(ctx);
+                    ctx.save();
+                    // The background covers the full canvas at every zoom and offset.
+                    ctx.resetTransform();
                     if (theme === Theme.BlackAndWhite ||
                         theme === Theme.Flat ||
                         theme === Theme.Warm ||
@@ -4801,12 +4780,6 @@ var GhostBan = /** @class */ (function () {
                         board.style.boxShadow =
                             theme === Theme.BlackAndWhite ? '0px 0px 0px #000000' : '';
                         ctx.fillStyle = _this.getThemeProperty(ThemePropertyKey.BoardBackgroundColor);
-                        // ctx.fillRect(
-                        //   -padding,
-                        //   -padding,
-                        //   board.width + padding,
-                        //   board.height + padding
-                        // );
                         ctx.fillRect(0, 0, board.width, board.height);
                     }
                     else {
@@ -4829,6 +4802,7 @@ var GhostBan = /** @class */ (function () {
                             }
                         }
                     }
+                    ctx.restore();
                 }
             }
         };
