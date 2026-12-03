@@ -23,7 +23,7 @@ export class BanEffect extends EffectBase {
     const clearPadding = 1 / ctx.getTransform().a;
     const clearSize = size + 2 * clearPadding;
     ctx.clearRect(left - clearPadding, top - clearPadding, clearSize, clearSize);
-    if (remaining <= 0) return;
+    if (remaining <= 0) return false;
 
     const scale = size / BAN_ICON_VIEWBOX_SIZE;
     ctx.save();
@@ -38,6 +38,6 @@ export class BanEffect extends EffectBase {
     ctx.fill(this.path);
     ctx.restore();
 
-    requestAnimationFrame(this.play);
+    return true;
   };
 }

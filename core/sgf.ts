@@ -1,10 +1,4 @@
-import {
-  buildPropertyValueRanges,
-  isInAnyRange,
-  calcHash,
-  getDeduplicatedProps,
-  getNodeNumber,
-} from './helpers';
+import {calcHash, findPropertyEnd, getDeduplicatedProps} from './helpers';
 
 import {TreeModel, TNode} from './tree';
 import {
@@ -26,6 +20,70 @@ import {
   GAME_INFO_PROP_LIST,
   CUSTOM_PROP_LIST,
 } from './props';
+import {SgfNode} from './types';
+
+const propertyReaders = new Map<
+  string,
+  (model: SgfNode, values: string[]) => void
+>();
+
+for (const token of MOVE_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.moveProps.push(new MoveProp(token, values[0])),
+  );
+}
+for (const token of SETUP_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.setupProps.push(
+      new SetupProp(
+        token,
+        values.map(value => value.trim()),
+      ),
+    ),
+  );
+}
+for (const token of ROOT_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.rootProps.push(new RootProp(token, values[0])),
+  );
+}
+for (const token of MARKUP_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.markupProps.push(new MarkupProp(token, values)),
+  );
+}
+for (const token of GAME_INFO_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.gameInfoProps.push(new GameInfoProp(token, values[0])),
+  );
+}
+for (const token of NODE_ANNOTATION_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.nodeAnnotationProps.push(new NodeAnnotationProp(token, values[0])),
+  );
+}
+for (const token of MOVE_ANNOTATION_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.moveAnnotationProps.push(new MoveAnnotationProp(token, values[0])),
+  );
+}
+for (const token of CUSTOM_PROP_LIST) {
+  propertyReaders.set(token, (model, values) =>
+    model.customProps.push(new CustomProp(token, values[0])),
+  );
+}
+
+const isIdentifierChar = (code: number) =>
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  (code >= 48 && code <= 57) ||
+  code === 95;
+
+const skipWhitespace = (sgf: string, start: number) => {
+  let index = start;
+  while (index < sgf.length && /\s/.test(sgf[index])) index++;
+  return index;
+};
 
 /**
  * Represents an SGF (Smart Game Format) file.
@@ -119,184 +177,104 @@ export class Sgf {
   parse(sgf: string) {
     if (!sgf) return;
 
-    // First, get all property value ranges from the original string
-    // Use all known SGF property keys from the constants
-    const allPropertyKeys = [
-      ...ROOT_PROP_LIST,
-      ...MOVE_PROP_LIST,
-      ...SETUP_PROP_LIST,
-      ...MARKUP_PROP_LIST,
-      ...NODE_ANNOTATION_PROP_LIST,
-      ...MOVE_ANNOTATION_PROP_LIST,
-      ...GAME_INFO_PROP_LIST,
-      ...CUSTOM_PROP_LIST,
-    ];
+    this.root = this.currentNode = this.parentNode = null;
+    this.nodeMap.clear();
+    this.pathMap.clear();
 
-    const propertyValueRanges = buildPropertyValueRanges(
-      sgf,
-      allPropertyKeys
-    ).sort((a, b) => a[0] - b[0]);
-
-    // Remove spaces only outside property value ranges
-    let processedSgf = '';
-    let lastIndex = 0;
-
-    for (const [start, end] of propertyValueRanges) {
-      // Process text before this property value (remove spaces)
-      const beforeProp = sgf.slice(lastIndex, start);
-      processedSgf += beforeProp.replace(/\s+/gm, '');
-
-      // Keep property value as-is (preserve spaces)
-      const propValue = sgf.slice(start, end);
-      processedSgf += propValue;
-
-      lastIndex = end;
-    }
-
-    // Process remaining text after last property value (remove spaces)
-    const remaining = sgf.slice(lastIndex);
-    processedSgf += remaining.replace(/\s+/gm, '');
-
-    // Now use the processed SGF for parsing
-    sgf = processedSgf;
-    let nodeStart = 0;
     let counter = 0;
+    let properties: Array<[string, string[]]> = [];
     const stack: TNode[] = [];
+    const idOccurrences = new Map<string, number>();
 
-    const inNodeRanges = buildPropertyValueRanges(sgf).sort(
-      (a, b) => a[0] - b[0]
-    );
-
-    for (let i = 0; i < sgf.length; i++) {
-      const c = sgf[i];
-      const insideProp = isInAnyRange(i, inNodeRanges);
-
-      if (this.NODE_DELIMITERS.includes(c) && !insideProp) {
-        const content = sgf.slice(nodeStart, i);
-        if (content !== '') {
-          const moveProps: MoveProp[] = [];
-          const setupProps: SetupProp[] = [];
-          const rootProps: RootProp[] = [];
-          const markupProps: MarkupProp[] = [];
-          const gameInfoProps: GameInfoProp[] = [];
-          const nodeAnnotationProps: NodeAnnotationProp[] = [];
-          const moveAnnotationProps: MoveAnnotationProp[] = [];
-          const customProps: CustomProp[] = [];
-
-          const matches = [
-            ...content.matchAll(
-              // RegExp(/([A-Z]+\[[a-z\[\]]*\]+)/, 'g')
-              // RegExp(/([A-Z]+\[.*?\]+)/, 'g')
-              // RegExp(/[A-Z]+(\[.*?\]){1,}/, 'g')
-              // RegExp(/[A-Z]+(\[[\s\S]*?\]){1,}/, 'g'),
-              // Simplified regex to handle escaped brackets properly
-              // [^\]\\]|\\.  matches: any char except ] and \, OR any escaped char (\.)
-              RegExp(/\w+(?:\[(?:[^\]\\]|\\.)*\])+/g)
-            ),
-          ];
-
-          matches.forEach(m => {
-            const tokenMatch = m[0].match(/([A-Z]+)\[/);
-            if (tokenMatch) {
-              const token = tokenMatch[1];
-              if (MOVE_PROP_LIST.includes(token)) {
-                moveProps.push(MoveProp.from(m[0]));
-              }
-              if (SETUP_PROP_LIST.includes(token)) {
-                setupProps.push(SetupProp.from(m[0]));
-              }
-              if (ROOT_PROP_LIST.includes(token)) {
-                rootProps.push(RootProp.from(m[0]));
-              }
-              if (MARKUP_PROP_LIST.includes(token)) {
-                markupProps.push(MarkupProp.from(m[0]));
-              }
-              if (GAME_INFO_PROP_LIST.includes(token)) {
-                gameInfoProps.push(GameInfoProp.from(m[0]));
-              }
-              if (NODE_ANNOTATION_PROP_LIST.includes(token)) {
-                nodeAnnotationProps.push(NodeAnnotationProp.from(m[0]));
-              }
-              if (MOVE_ANNOTATION_PROP_LIST.includes(token)) {
-                moveAnnotationProps.push(MoveAnnotationProp.from(m[0]));
-              }
-              if (CUSTOM_PROP_LIST.includes(token)) {
-                customProps.push(CustomProp.from(m[0]));
-              } else if (
-                this.parseOptions.allowCustomProps &&
-                !MOVE_PROP_LIST.includes(token) &&
-                !SETUP_PROP_LIST.includes(token) &&
-                !ROOT_PROP_LIST.includes(token) &&
-                !MARKUP_PROP_LIST.includes(token) &&
-                !GAME_INFO_PROP_LIST.includes(token) &&
-                !NODE_ANNOTATION_PROP_LIST.includes(token) &&
-                !MOVE_ANNOTATION_PROP_LIST.includes(token)
-              ) {
-                customProps.push(CustomProp.from(m[0]));
-              }
-            }
-          });
-
-          if (matches.length > 0) {
-            const hash = calcHash(this.currentNode, moveProps);
-            const node = this.tree.parse({
-              id: hash,
-              name: hash,
-              index: counter,
-              number: 0,
-              moveProps,
-              setupProps,
-              rootProps,
-              markupProps,
-              gameInfoProps,
-              nodeAnnotationProps,
-              moveAnnotationProps,
-              customProps,
-            });
-
-            if (this.currentNode) {
-              this.currentNode.addChild(node);
-
-              node.model.number = getNodeNumber(node);
-            } else {
-              this.root = node;
-              this.parentNode = node;
-            }
-            this.currentNode = node;
-
-            if (this.parseOptions.enableNodeMap) {
-              this.nodeMap.set(node.model.id, node);
-            }
-
-            if (this.parseOptions.enablePathMap) {
-              if (node.parent) {
-                const parentPath = this.pathMap.get(node.parent.model.id);
-                if (parentPath) {
-                  this.pathMap.set(node.model.id, [...parentPath, node]);
-                }
-              } else {
-                this.pathMap.set(node.model.id, [node]);
-              }
-            }
-
-            counter += 1;
-          }
+    const appendNode = () => {
+      if (properties.length === 0) return;
+      const parent = this.currentNode;
+      const model: SgfNode = {
+        id: '',
+        name: '',
+        index: counter++,
+        number: 0,
+        moveProps: [],
+        setupProps: [],
+        rootProps: [],
+        markupProps: [],
+        gameInfoProps: [],
+        nodeAnnotationProps: [],
+        moveAnnotationProps: [],
+        customProps: [],
+      };
+      for (const [token, values] of properties) {
+        const read = propertyReaders.get(token);
+        if (read) read(model, values);
+        else if (this.parseOptions.allowCustomProps && /^[A-Z]+$/.test(token)) {
+          model.customProps.push(new CustomProp(token, values[0]));
         }
       }
-      if (c === '(' && this.currentNode && !insideProp) {
-        stack.push(this.currentNode);
+      properties = [];
+
+      const hash = calcHash(parent, model.moveProps);
+      const occurrences = (idOccurrences.get(hash) ?? 0) + 1;
+      idOccurrences.set(hash, occurrences);
+      model.id = model.name =
+        occurrences === 1 ? hash : hash + '-' + occurrences;
+
+      const node = this.tree.parse(model);
+      if (parent) {
+        parent.addChild(node);
+        const rootMove = Number(
+          parent.isRoot() && parent.model.moveProps.length > 0,
+        );
+        model.number =
+          parent.model.number + rootMove + Number(model.moveProps.length > 0);
+      } else {
+        this.root = this.parentNode = node;
       }
-      if (c === ')' && !insideProp && stack.length > 0) {
-        const node = stack.pop();
-        if (node) {
-          this.currentNode = node;
+      this.currentNode = node;
+
+      if (this.parseOptions.enableNodeMap) this.nodeMap.set(model.id, node);
+      if (this.parseOptions.enablePathMap) {
+        const path = parent ? this.pathMap.get(parent.model.id) : undefined;
+        this.pathMap.set(model.id, path ? [...path, node] : [node]);
+      }
+    };
+
+    for (let index = 0; index < sgf.length;) {
+      const char = sgf[index];
+      if (char === ';' || char === '(' || char === ')') {
+        appendNode();
+        if (char === '(' && this.currentNode) stack.push(this.currentNode);
+        if (char === ')' && stack.length > 0) this.currentNode = stack.pop()!;
+        index++;
+        continue;
+      }
+      if (!isIdentifierChar(sgf.charCodeAt(index))) {
+        // Skip an unattached value when reading old, imperfect SGF.
+        if (char === '[') {
+          const end = findPropertyEnd(sgf, index + 1);
+          index = end < 0 ? sgf.length : end + 1;
+        } else {
+          index++;
         }
+        continue;
       }
 
-      if (this.NODE_DELIMITERS.includes(c) && !insideProp) {
-        nodeStart = i;
+      const start = index;
+      while (isIdentifierChar(sgf.charCodeAt(index))) index++;
+      const token = sgf.slice(start, index);
+      index = skipWhitespace(sgf, index);
+      const values: string[] = [];
+      while (sgf[index] === '[') {
+        const end = findPropertyEnd(sgf, index + 1);
+        if (end < 0) {
+          index = sgf.length;
+          break;
+        }
+        values.push(sgf.slice(index + 1, end));
+        index = skipWhitespace(sgf, end + 1);
       }
+      if (values.length > 0) properties.push([token, values]);
     }
+    appendNode();
   }
 
   /**

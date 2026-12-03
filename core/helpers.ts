@@ -2,16 +2,6 @@ import SparkMD5 from 'spark-md5';
 import {TNode} from './tree';
 import {MoveProp, SgfPropBase} from './props';
 
-const findLastPropIndex = (props: SgfPropBase[], target: SgfPropBase) => {
-  for (let index = props.length - 1; index >= 0; index--) {
-    const prop = props[index];
-    if (prop.token === target.token && prop.value === target.value) {
-      return index;
-    }
-  }
-  return -1;
-};
-
 export const calcHash = (
   node: TNode | null | undefined,
   moveProps: MoveProp[] = []
@@ -20,14 +10,18 @@ export const calcHash = (
   if (moveProps.length > 0) {
     fullname += `${moveProps[0].token}${moveProps[0].value}`;
   }
-  if (node) {
-    const path = node.getPath();
-    if (path.length > 0) {
-      fullname = path.map(n => n.model.id).join('=>') + `=>${fullname}`;
-    }
-  }
+  // The parent ID already incorporates the path to that parent.
+  return node
+    ? SparkMD5.hash(`${node.model.id}=>${fullname}`).slice(0, 16)
+    : SparkMD5.hash(fullname).slice(0, 6);
+};
 
-  return SparkMD5.hash(fullname).slice(0, 6);
+export const findPropertyEnd = (sgf: string, start: number) => {
+  for (let index = start; index < sgf.length; index++) {
+    if (sgf[index] === '\\') index++;
+    else if (sgf[index] === ']') return index;
+  }
+  return -1;
 };
 
 export function isCharacterInNode(
@@ -63,40 +57,11 @@ export function buildPropertyValueRanges(
 
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(sgf)) !== null) {
-    const propStart = match.index;
-    const valueStart = propStart + match[1].length + 1; // +1 for '['
-
-    // Check if this match is inside any existing range
-    const isInsideExistingRange = ranges.some(
-      ([start, end]) => propStart >= start && propStart <= end
-    );
-
-    if (isInsideExistingRange) {
-      continue; // Skip this match as it's inside another property value
-    }
-
-    // Find the first unescaped closing bracket
-    let i = valueStart;
-    let escaped = false;
-
-    while (i < sgf.length) {
-      const char = sgf[i];
-
-      if (escaped) {
-        escaped = false;
-      } else if (char === '\\') {
-        escaped = true;
-      } else if (char === ']') {
-        // Found unescaped closing bracket
-        break;
-      }
-
-      i++;
-    }
-
-    if (i < sgf.length) {
-      ranges.push([valueStart, i]);
-    }
+    const start = pattern.lastIndex;
+    const end = findPropertyEnd(sgf, start);
+    if (end < 0) break;
+    ranges.push([start, end]);
+    pattern.lastIndex = end + 1;
   }
 
   return ranges;
@@ -124,10 +89,13 @@ export function isInAnyRange(index: number, ranges: Range[]): boolean {
 }
 
 export const getDeduplicatedProps = (targetProps: SgfPropBase[]) => {
-  return targetProps.filter(
-    (prop: SgfPropBase, index: number) =>
-      index === findLastPropIndex(targetProps, prop)
-  );
+  const unique = new Map<string, SgfPropBase>();
+  for (const prop of targetProps) {
+    const key = `${prop.token}\0${prop.value}`;
+    unique.delete(key);
+    unique.set(key, prop);
+  }
+  return [...unique.values()];
 };
 
 export const isMoveNode = (n: TNode) => {

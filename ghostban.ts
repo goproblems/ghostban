@@ -1,13 +1,4 @@
-import {
-  calcVisibleArea,
-  reverseOffset,
-  zeros,
-  empty,
-  a1ToPos,
-  a1ToIndex,
-  offsetA1Move,
-  canMove,
-} from './helper';
+import {calcVisibleArea, zeros, empty, a1ToPos, canMove} from './helper';
 import {
   A1_LETTERS,
   A1_NUMBERS,
@@ -28,6 +19,7 @@ import {
   AnalysisPointTheme,
   Effect,
   ThemeOptions,
+  ThemeResources,
   ThemeConfig,
   ThemePropertyKey,
   ThemeContext,
@@ -55,137 +47,70 @@ import {BanEffect} from './effects';
 
 const getThemeResources = (
   theme: Theme,
-  themeResources: any,
-  boardSize: number = 512
+  themeResources: ThemeResources,
+  boardSize = 512,
 ) => {
   const resources = themeResources[theme];
   if (!resources) return null;
-
-  // If board size < 256 and microRes exists, use microRes resources
-  if (boardSize < 256 && resources.microRes) {
-    return {
-      board: resources.microRes.board || resources.board,
-      blacks:
-        resources.microRes.blacks?.length > 0
-          ? resources.microRes.blacks
-          : resources.blacks,
-      whites:
-        resources.microRes.whites?.length > 0
-          ? resources.microRes.whites
-          : resources.whites,
-    };
-  }
-
-  // If board size < 512 and lowRes exists, use lowRes resources
-  if (boardSize < 512 && resources.lowRes) {
-    return {
-      board: resources.lowRes.board || resources.board,
-      blacks:
-        resources.lowRes.blacks?.length > 0
-          ? resources.lowRes.blacks
-          : resources.blacks,
-      whites:
-        resources.lowRes.whites?.length > 0
-          ? resources.lowRes.whites
-          : resources.whites,
-    };
-  }
-
-  // Otherwise use regular resources
+  const scaled =
+    (boardSize < 256 ? resources.microRes : undefined) ??
+    (boardSize < 512 ? resources.lowRes : undefined);
   return {
-    board: resources.board,
-    blacks: resources.blacks,
-    whites: resources.whites,
+    board: scaled?.board ?? resources.board,
+    blacks: scaled?.blacks?.length ? scaled.blacks : resources.blacks,
+    whites: scaled?.whites?.length ? scaled.whites : resources.whites,
   };
 };
 
-// Get all theme resources for preloading (all resolutions)
-const getAllThemeResources = (theme: Theme, themeResources: any) => {
-  const resources = themeResources[theme];
-  if (!resources) return [];
+const images: Record<string, HTMLImageElement | undefined> = {};
+const imageLoads = new Map<string, Promise<void>>();
 
-  const allImages: string[] = [];
-
-  // Add regular resolution resources
-  if (resources.board) allImages.push(resources.board);
-  if (resources.blacks) allImages.push(...resources.blacks);
-  if (resources.whites) allImages.push(...resources.whites);
-
-  // Add lowRes resources if they exist
-  if (resources.lowRes) {
-    if (resources.lowRes.board) allImages.push(resources.lowRes.board);
-    if (resources.lowRes.blacks) allImages.push(...resources.lowRes.blacks);
-    if (resources.lowRes.whites) allImages.push(...resources.lowRes.whites);
-  }
-
-  // Add microRes resources if they exist
-  if (resources.microRes) {
-    if (resources.microRes.board) allImages.push(resources.microRes.board);
-    if (resources.microRes.blacks) allImages.push(...resources.microRes.blacks);
-    if (resources.microRes.whites) allImages.push(...resources.microRes.whites);
-  }
-
-  // Remove duplicates
-  return Array.from(new Set(allImages));
+const loadImage = (url: string) => {
+  const existing = imageLoads.get(url);
+  if (existing) return existing;
+  const load = new Promise<void>(resolve => {
+    const image = new Image();
+    const finish = () => {
+      image.onload = image.onerror = null;
+      imageLoads.delete(url);
+      resolve();
+    };
+    image.onload = () => {
+      images[url] = image;
+      finish();
+    };
+    image.onerror = finish;
+    image.src = url;
+  });
+  imageLoads.set(url, load);
+  return load;
 };
 
-const images: {
-  [key: string]: HTMLImageElement;
-} = {};
-
-// Helper function to set high-quality image smoothing for canvas context
-const setImageSmoothingQuality = (
-  ctx: CanvasRenderingContext2D | null | undefined
-) => {
-  if (ctx) {
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-  }
+const setImageSmoothingQuality = (ctx: CanvasRenderingContext2D) => {
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 };
 
-function isMobileDevice() {
-  return /Mobi|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+const isMobileDevice = () =>
+  /Mobi|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
     navigator.userAgent
   );
+
+const enum Layer {
+  Geometry = 1,
+  Board = 2,
+  Stones = 4,
+  Markup = 8,
+  Cursor = 16,
+  Analysis = 32,
+  Ownership = 64,
+  Effects = 128,
+  None = 0,
+  Theme = Board | Stones | Markup | Cursor | Analysis,
+  All = Geometry | Theme | Ownership | Effects,
 }
 
-function preload(
-  urls: string[],
-  done: () => void,
-  onImageLoaded?: (url: string) => void
-) {
-  let loaded = 0;
-  const imageLoaded = () => {
-    loaded++;
-    if (loaded === urls.length) {
-      done();
-    }
-  };
-  for (let i = 0; i < urls.length; i++) {
-    if (!images[urls[i]]) {
-      images[urls[i]] = new Image();
-      images[urls[i]].src = urls[i];
-      images[urls[i]].onload = function () {
-        imageLoaded();
-        // Callback when single image load completes
-        if (onImageLoaded) {
-          onImageLoaded(urls[i]);
-        }
-      };
-      images[urls[i]].onerror = function () {
-        imageLoaded();
-      };
-    } else if (images[urls[i]].complete) {
-      // Image already loaded
-      imageLoaded();
-    }
-  }
-}
-
-let dpr = 1.0;
-if (typeof window !== 'undefined') {
-  dpr = window.devicePixelRatio || 1.0;
-}
+type ThemeRequest = {urls: string[]; ready?: () => void};
 
 const DEFAULT_THEME_OPTIONS: ThemeOptions = {
   default: BASE_THEME_CONFIG,
@@ -272,6 +197,12 @@ export class GhostBan {
   private cursor: Cursor = Cursor.None;
   private cursorValue: string = '';
   private touchMoving = false;
+  private pixelRatio = 1;
+  private resizeObserver?: ResizeObserver;
+  private themeRequest?: ThemeRequest;
+  private scheduledFrame?: number;
+  private dirtyLayers = Layer.All;
+  private effects: BanEffect[] = [];
   private touchStartPoint: DOMPoint = new DOMPoint();
   public cursorPosition: [number, number];
   public actualCursorPosition: [number, number];
@@ -519,7 +450,10 @@ export class GhostBan {
   }
 
   setTurn(turn: Ki) {
+    if (this.turn === turn) return;
     this.turn = turn;
+    this.dirtyLayers |= Layer.Cursor;
+    if (this.touchMoving) this.dirtyLayers |= Layer.Board;
   }
 
   setPreviousBoardState(boardState: number[][] | null) {
@@ -541,45 +475,48 @@ export class GhostBan {
     this.options.boardSize = Math.min(size, MAX_BOARD_SIZE);
   }
 
-  resize() {
-    if (
-      !this.canvas ||
-      !this.cursorCanvas ||
-      !this.dom ||
-      !this.board ||
-      !this.markupCanvas ||
-      !this.ownershipCanvas ||
-      !this.analysisCanvas ||
-      !this.effectCanvas
-    )
-      return;
-
-    const canvases = [
+  private getCanvases() {
+    return [
       this.board,
       this.canvas,
-      this.markupCanvas,
       this.ownershipCanvas,
-      this.cursorCanvas,
+      this.markupCanvas,
       this.analysisCanvas,
+      this.cursorCanvas,
       this.effectCanvas,
     ];
+  }
 
+  private onResize = () => this.resize();
+
+  resize() {
+    const dom = this.dom;
+    if (!dom) return;
     const {size} = this.options;
-    const {clientWidth} = this.dom;
+    const dimension = size ?? dom.clientWidth;
+    this.pixelRatio = dom.ownerDocument.defaultView?.devicePixelRatio || 1;
+    const pixels = Math.floor(dimension * this.pixelRatio);
+    const cssSize = size === undefined ? dimension + 'px' : '';
+    let changed = false;
 
-    canvases.forEach(canvas => {
-      if (size) {
-        canvas.width = size * dpr;
-        canvas.height = size * dpr;
-      } else {
-        canvas.style.width = clientWidth + 'px';
-        canvas.style.height = clientWidth + 'px';
-        canvas.width = Math.floor(clientWidth * dpr);
-        canvas.height = Math.floor(clientWidth * dpr);
+    for (const canvas of this.getCanvases()) {
+      if (!canvas) continue;
+      if (canvas.style.width !== cssSize) canvas.style.width = cssSize;
+      if (canvas.style.height !== cssSize) canvas.style.height = cssSize;
+      if (canvas.width !== pixels) {
+        canvas.width = pixels;
+        changed = true;
       }
-    });
+      if (canvas.height !== pixels) {
+        canvas.height = pixels;
+        changed = true;
+      }
+    }
 
-    this.render();
+    if (changed && pixels > 0) {
+      this.loadThemeImages();
+      this.render();
+    }
   }
 
   private createCanvas(id: string, pointerEvents = true): HTMLCanvasElement {
@@ -593,6 +530,7 @@ export class GhostBan {
   }
 
   init(dom: HTMLElement) {
+    this.destroy();
     const size = this.options.boardSize;
     this.mat = zeros([size, size]);
     this.markup = empty([size, size]);
@@ -619,58 +557,129 @@ export class GhostBan {
     this.resize();
     this.renderInteractive();
 
-    if (typeof window !== 'undefined') {
-      window.addEventListener('resize', () => {
-        this.resize();
-      });
+    const view = dom.ownerDocument.defaultView;
+    view?.addEventListener('resize', this.onResize);
+    if (view?.ResizeObserver) {
+      this.resizeObserver = new view.ResizeObserver(this.onResize);
+      this.resizeObserver.observe(dom);
     }
+  }
+
+  destroy() {
+    const view = this.dom?.ownerDocument.defaultView;
+    view?.removeEventListener('resize', this.onResize);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = undefined;
+    this.removePointerListeners();
+    if (this.scheduledFrame !== undefined)
+      cancelAnimationFrame(this.scheduledFrame);
+    this.scheduledFrame = undefined;
+    if (this.themeRequest) this.themeRequest.ready = undefined;
+    this.themeRequest = undefined;
+    this.effects = [];
+    this.touchMoving = false;
+    this.cursorPosition = [-1, -1];
+    this.actualCursorPosition = [-1, -1];
+    for (const canvas of this.getCanvases()) canvas?.remove();
+    this.board =
+      this.canvas =
+      this.ownershipCanvas =
+      this.markupCanvas =
+      this.analysisCanvas =
+      this.cursorCanvas =
+      this.effectCanvas =
+        undefined;
+    this.dom = undefined;
+    this.dirtyLayers = Layer.All;
   }
 
   setOptions(options: GhostBanOptionsParams) {
-    const previousShowAnalysis = this.options.showAnalysis;
-    const previousShowOwnership = this.options.showOwnership;
-
+    const previous = this.options;
     this.options = {
-      ...this.options,
+      ...previous,
       ...options,
       themeOptions: {
-        ...this.options.themeOptions,
+        ...previous.themeOptions,
         ...(options.themeOptions || {}),
       },
     };
-    this.updateNodeMarkupStyles();
-    this.renderInteractive();
 
-    if (previousShowAnalysis && !this.options.showAnalysis) {
-      this.clearAnalysisCanvas();
+    const next = this.options;
+    if (previous.interactive !== next.interactive) this.renderInteractive();
+    if (
+      previous.theme !== next.theme ||
+      previous.themeResources !== next.themeResources
+    ) {
+      this.loadThemeImages();
+      this.dirtyLayers |= Layer.Theme;
     }
+    if (previous.theme !== next.theme || options.themeOptions)
+      this.updateNodeMarkupStyles();
 
-    if (previousShowOwnership && !this.options.showOwnership) {
-      this.clearOwnershipCanvas();
+    if (
+      previous.coordinate !== next.coordinate ||
+      previous.zoom !== next.zoom ||
+      previous.dynamicPadding !== next.dynamicPadding ||
+      previous.extent !== next.extent ||
+      previous.boardSize !== next.boardSize ||
+      previous.theme !== next.theme ||
+      options.themeOptions
+    ) {
+      this.dirtyLayers |= Layer.All;
     }
-
-    if (!previousShowAnalysis && this.options.showAnalysis && this.analysis) {
-      this.drawAnalysis();
+    if (
+      previous.showAnalysis !== next.showAnalysis ||
+      previous.analysisPointTheme !== next.analysisPointTheme ||
+      previous.forceAnalysisBoardSize !== next.forceAnalysisBoardSize ||
+      previous.customAnalysisPointRenderers !==
+        next.customAnalysisPointRenderers
+    ) {
+      this.dirtyLayers |= Layer.Analysis;
     }
-
-    if (!previousShowOwnership && this.options.showOwnership && this.analysis) {
-      this.drawOwnership();
+    if (previous.showOwnership !== next.showOwnership)
+      this.dirtyLayers |= Layer.Ownership;
+    if (
+      previous.adaptiveStarSize !== next.adaptiveStarSize ||
+      previous.adaptiveBoardLine !== next.adaptiveBoardLine
+    ) {
+      this.dirtyLayers |= Layer.Board;
     }
+    if (previous.customMarkupRenderers !== next.customMarkupRenderers) {
+      this.customMarkupRenderers = {
+        ...this.getDefaultCustomMarkupRenderers(),
+        ...next.customMarkupRenderers,
+      };
+      this.dirtyLayers |= Layer.Markup;
+    }
+    if (previous.size !== next.size) this.resize();
+    if (this.dirtyLayers) this.scheduleRender();
   }
 
   setMat(mat: number[][]) {
+    if (mat === this.mat) return;
+    if (!this.visibleAreaMat) this.setVisibleAreaMat(mat);
+    if (mat.length !== this.mat.length) this.dirtyLayers |= Layer.All;
     this.mat = mat;
-    if (!this.visibleAreaMat) {
-      this.visibleAreaMat = mat;
-    }
+    this.dirtyLayers |=
+      Layer.Stones |
+      Layer.Markup |
+      Layer.Cursor |
+      Layer.Analysis |
+      Layer.Ownership |
+      Layer.Effects;
+    if (this.touchMoving) this.dirtyLayers |= Layer.Board;
   }
 
   setVisibleAreaMat(mat: number[][]) {
+    if (mat === this.visibleAreaMat) return;
     this.visibleAreaMat = mat;
+    if (this.options.zoom) this.dirtyLayers |= Layer.All;
   }
 
   setPreventMoveMat(mat: number[][]) {
+    if (mat === this.preventMoveMat) return;
     this.preventMoveMat = mat;
+    if (this.touchMoving) this.dirtyLayers |= Layer.Board;
   }
 
   setEffectMat(mat: string[][]) {
@@ -678,39 +687,45 @@ export class GhostBan {
   }
 
   setMarkup(markup: string[][]) {
+    if (markup === this.markup) return;
     this.markup = markup;
+    this.dirtyLayers |= Layer.Markup | Layer.Analysis;
   }
 
   setCursor(cursor: Cursor, value = '') {
+    if (cursor === this.cursor && value === this.cursorValue) return;
     this.cursor = cursor;
     this.cursorValue = value;
+    this.dirtyLayers |= Layer.Cursor;
+  }
+
+  private invalidatePointer() {
+    this.dirtyLayers |= Layer.Cursor;
+    if (isMobileDevice()) this.dirtyLayers |= Layer.Board;
+    this.scheduleRender();
   }
 
   setCursorWithRender = (domPoint: DOMPoint, offsetY = 0) => {
     const {padding} = this.options;
     const {space} = this.calcSpaceAndPadding();
+    if (space <= 0) return;
     const point = this.transMat.inverse().transformPoint(domPoint);
-    const idx = Math.round((point.x - padding + space / 2) / space);
-    const idy = Math.round((point.y - padding + space / 2) / space) + offsetY;
-    const xx = idx * space;
-    const yy = idy * space;
-    const pointOnCanvas = new DOMPoint(xx, yy);
-    const p = this.transMat.transformPoint(pointOnCanvas);
+    const i = Math.round((point.x - padding + space / 2) / space) - 1;
+    const j = Math.round((point.y - padding + space / 2) / space) + offsetY - 1;
+    const p = this.transMat.transformPoint(
+      new DOMPoint((i + 1) * space, (j + 1) * space),
+    );
     this.actualCursorPoint = p;
-    this.actualCursorPosition = [idx - 1, idy - 1];
+    this.actualCursorPosition = [i, j];
 
-    if (this.preventMoveMat?.[idx - 1]?.[idy - 1] === 1) {
-      this.cursorPosition = [-1, -1];
-      this.cursorPoint = new DOMPoint();
-      this.drawCursor();
-      return;
+    const blocked = this.preventMoveMat[i]?.[j] === 1;
+    const x = blocked ? -1 : i;
+    const y = blocked ? -1 : j;
+    this.cursorPoint = blocked ? new DOMPoint() : p;
+    if (x !== this.cursorPosition[0] || y !== this.cursorPosition[1]) {
+      this.cursorPosition = [x, y];
+      this.invalidatePointer();
     }
-
-    this.cursorPoint = p;
-    this.cursorPosition = [idx - 1, idy - 1];
-    this.drawCursor();
-
-    if (isMobileDevice()) this.drawBoard();
   };
 
   private onMouseMove = (e: MouseEvent) => {
@@ -718,7 +733,10 @@ export class GhostBan {
     if (!canvas) return;
 
     e.preventDefault();
-    const point = new DOMPoint(e.offsetX * dpr, e.offsetY * dpr);
+    const point = new DOMPoint(
+      e.offsetX * this.pixelRatio,
+      e.offsetY * this.pixelRatio,
+    );
     this.setCursorWithRender(point);
   };
 
@@ -729,8 +747,8 @@ export class GhostBan {
     const rect = canvas.getBoundingClientRect();
     const touches = e.changedTouches;
     point = new DOMPoint(
-      (touches[0].clientX - rect.left) * dpr,
-      (touches[0].clientY - rect.top) * dpr
+      (touches[0].clientX - rect.left) * this.pixelRatio,
+      (touches[0].clientY - rect.top) * this.pixelRatio,
     );
     return point;
   };
@@ -741,6 +759,7 @@ export class GhostBan {
 
     e.preventDefault();
     this.touchMoving = true;
+    this.invalidatePointer();
     const point = this.calcTouchPoint(e);
     this.touchStartPoint = point;
     this.setCursorWithRender(point);
@@ -766,9 +785,10 @@ export class GhostBan {
 
   private onTouchEnd = () => {
     this.touchMoving = false;
+    this.invalidatePointer();
   };
 
-  renderInteractive() {
+  private removePointerListeners() {
     const canvas = this.cursorCanvas;
     if (!canvas) return;
 
@@ -777,64 +797,68 @@ export class GhostBan {
     canvas.removeEventListener('touchstart', this.onTouchStart);
     canvas.removeEventListener('touchmove', this.onTouchMove);
     canvas.removeEventListener('touchend', this.onTouchEnd);
+    canvas.removeEventListener('touchcancel', this.onTouchEnd);
+  }
 
-    if (this.options.interactive) {
+  renderInteractive() {
+    this.removePointerListeners();
+    const canvas = this.cursorCanvas;
+    if (canvas && this.options.interactive) {
       canvas.addEventListener('mousemove', this.onMouseMove);
       canvas.addEventListener('mouseout', this.onMouseMove);
       canvas.addEventListener('touchstart', this.onTouchStart);
       canvas.addEventListener('touchmove', this.onTouchMove);
       canvas.addEventListener('touchend', this.onTouchEnd);
+      canvas.addEventListener('touchcancel', this.onTouchEnd);
     }
   }
 
   setAnalysis(analysis: Analysis | null) {
+    if (!analysis && !this.analysis) return;
     this.analysis = analysis;
-    if (!analysis) {
-      this.clearAnalysisCanvas();
-      this.clearOwnershipCanvas();
+    this.dirtyLayers |= Layer.Analysis | Layer.Ownership;
+    this.scheduleRender();
+  }
+
+  private loadThemeImages() {
+    const width = this.canvas?.width;
+    if (!width) return;
+    const {theme, themeResources} = this.options;
+    const resources = getThemeResources(theme, themeResources, width);
+    const urls = resources
+      ? [
+          ...new Set([
+            ...(resources.board ? [resources.board] : []),
+            ...resources.blacks,
+            ...resources.whites,
+          ]),
+        ]
+      : [];
+    const previous = this.themeRequest;
+    if (
+      previous?.urls.length === urls.length &&
+      urls.every((url, index) => previous.urls[index] === url)
+    )
       return;
-    }
-    if (this.options.showAnalysis) this.drawAnalysis(analysis);
-    if (this.options.showOwnership) this.drawOwnership();
+    if (previous) previous.ready = undefined;
+
+    const request: ThemeRequest = {urls};
+    this.themeRequest = request;
+    const pending = urls.filter(url => !images[url]);
+    if (!pending.length) return;
+
+    request.ready = () => {
+      this.dirtyLayers |= Layer.Board | Layer.Stones;
+      this.scheduleRender();
+    };
+    void Promise.all(pending.map(loadImage)).then(() => {
+      request.ready?.();
+      request.ready = undefined;
+    });
   }
 
   setTheme(theme: Theme, options: Partial<GhostBanOptionsParams> = {}) {
-    const {themeResources} = this.options;
-    if (!themeResources[theme]) return;
-
-    // Get all theme resources for preloading (all resolutions)
-    const allThemeImages = getAllThemeResources(theme, themeResources);
-
-    this.options.theme = theme;
-    this.options = {
-      ...this.options,
-      theme,
-      ...options,
-      themeOptions: {
-        ...this.options.themeOptions,
-        ...(options.themeOptions || {}),
-      },
-    };
-    this.updateNodeMarkupStyles();
-
-    // Redraw callback after image loading completes
-    const onImageLoaded = (url: string) => {
-      this.drawBoard();
-      this.drawStones();
-    };
-
-    // Preload all theme resources (all resolutions)
-    preload(
-      allThemeImages,
-      () => {
-        this.drawBoard();
-        this.render();
-      },
-      onImageLoaded
-    );
-
-    this.drawBoard();
-    this.render();
+    this.setOptions({theme, ...options});
   }
 
   calcCenter = (): Center => {
@@ -875,156 +899,114 @@ export class GhostBan {
   }
 
   zoomBoard(zoom = false) {
-    const {
-      canvas,
-      analysisCanvas,
-      ownershipCanvas,
-      board,
-      cursorCanvas,
-      markupCanvas,
-      effectCanvas,
-    } = this;
+    const canvas = this.canvas;
     if (!canvas) return;
-    const {boardSize, extent, padding, dynamicPadding} = this.options;
-    const boardLineExtent = this.getThemeProperty(
-      ThemePropertyKey.BoardLineExtent
-    );
-    const zoomedVisibleArea = calcVisibleArea(
-      this.visibleAreaMat,
-      extent,
-      false
-    );
-    const ctx = canvas?.getContext('2d');
-    const boardCtx = board?.getContext('2d');
-    const cursorCtx = cursorCanvas?.getContext('2d');
-    const markupCtx = markupCanvas?.getContext('2d');
-    const analysisCtx = analysisCanvas?.getContext('2d');
-    const effectCtx = effectCanvas?.getContext('2d');
-    const ownershipCtx = ownershipCanvas?.getContext('2d');
+    const {boardSize, extent, dynamicPadding} = this.options;
     const visibleArea = zoom
-      ? zoomedVisibleArea
+      ? calcVisibleArea(this.visibleAreaMat, extent, false)
       : [
           [0, boardSize - 1],
           [0, boardSize - 1],
         ];
-
     this.visibleArea = visibleArea;
     const visibleAreaSize = Math.max(
       visibleArea[0][1] - visibleArea[0][0],
       visibleArea[1][1] - visibleArea[1][0]
     );
 
-    if (dynamicPadding) {
-      this.calcDynamicPadding(visibleAreaSize);
-    } else {
-      this.options.padding = DEFAULT_OPTIONS.padding;
-    }
+    if (dynamicPadding) this.calcDynamicPadding(visibleAreaSize);
+    else this.options.padding = DEFAULT_OPTIONS.padding;
 
+    const transform = new DOMMatrix();
     if (zoom) {
+      const {padding} = this.options;
       const {space} = this.calcSpaceAndPadding();
       const center = this.calcCenter();
-
-      if (dynamicPadding) {
-        this.calcDynamicPadding(visibleAreaSize);
-      } else {
-        this.options.padding = DEFAULT_OPTIONS.padding;
-      }
-
-      let extraVisibleSize = boardLineExtent * 2 + 1;
-
-      if (
+      const lineExtent = this.getThemeProperty(
+        ThemePropertyKey.BoardLineExtent,
+      );
+      const corner =
         center === Center.TopRight ||
         center === Center.TopLeft ||
         center === Center.BottomRight ||
-        center === Center.BottomLeft
-      ) {
-        extraVisibleSize = boardLineExtent + 0.5;
+        center === Center.BottomLeft;
+      const extra = corner ? lineExtent + 0.5 : lineExtent * 2 + 1;
+      const zoomedSize = visibleAreaSize + extra;
+      if (zoomedSize < boardSize) {
+        const scale = (canvas.width - padding * 2) / (zoomedSize * space);
+        const inset =
+          padding * scale - padding - (space * (extra - 1) * scale) / 2;
+        const x = visibleArea[0][0] * space * scale + inset;
+        const y = visibleArea[1][0] * space * scale + inset;
+        transform.translateSelf(-x, -y);
+        transform.scaleSelf(scale, scale);
       }
-      let zoomedBoardSize = visibleAreaSize + extraVisibleSize;
-
-      if (zoomedBoardSize < boardSize) {
-        let scale = (canvas.width - padding * 2) / (zoomedBoardSize * space);
-
-        let offsetX =
-          visibleArea[0][0] * space * scale +
-          padding * scale -
-          padding -
-          (space * extraVisibleSize * scale) / 2 +
-          (space * scale) / 2;
-
-        let offsetY =
-          visibleArea[1][0] * space * scale +
-          padding * scale -
-          padding -
-          (space * extraVisibleSize * scale) / 2 +
-          (space * scale) / 2;
-
-        this.transMat = new DOMMatrix();
-        this.transMat.translateSelf(-offsetX, -offsetY);
-        this.transMat.scaleSelf(scale, scale);
-        ctx?.setTransform(this.transMat);
-        boardCtx?.setTransform(this.transMat);
-        analysisCtx?.setTransform(this.transMat);
-        cursorCtx?.setTransform(this.transMat);
-        markupCtx?.setTransform(this.transMat);
-        effectCtx?.setTransform(this.transMat);
-        ownershipCtx?.setTransform(this.transMat);
-      } else {
-        this.resetTransform();
-      }
-    } else {
-      this.resetTransform();
     }
+    this.applyTransform(transform);
   }
 
-  calcBoardVisibleArea(zoom = false) {
-    this.zoomBoard(this.options.zoom);
+  calcBoardVisibleArea(zoom = this.options.zoom) {
+    this.zoomBoard(zoom);
+  }
+
+  private applyTransform(transform: DOMMatrix) {
+    this.transMat = transform;
+    for (const canvas of this.getCanvases())
+      canvas?.getContext('2d')?.setTransform(transform);
   }
 
   resetTransform() {
-    const {
-      canvas,
-      analysisCanvas,
-      ownershipCanvas,
-      board,
-      cursorCanvas,
-      markupCanvas,
-      effectCanvas,
-    } = this;
-    const ctx = canvas?.getContext('2d');
-    const boardCtx = board?.getContext('2d');
-    const cursorCtx = cursorCanvas?.getContext('2d');
-    const markupCtx = markupCanvas?.getContext('2d');
-    const analysisCtx = analysisCanvas?.getContext('2d');
-    const effectCtx = effectCanvas?.getContext('2d');
-    const ownershipCtx = ownershipCanvas?.getContext('2d');
-    this.transMat = new DOMMatrix();
-    ctx?.resetTransform();
-    boardCtx?.resetTransform();
-    analysisCtx?.resetTransform();
-    cursorCtx?.resetTransform();
-    markupCtx?.resetTransform();
-    effectCtx?.resetTransform();
-    ownershipCtx?.resetTransform();
+    this.applyTransform(new DOMMatrix());
   }
 
-  render() {
-    const {mat} = this;
-    if (this.mat && mat[0]) this.options.boardSize = mat[0].length;
+  private scheduleRender() {
+    if (this.dom && this.scheduledFrame === undefined) {
+      this.scheduledFrame = requestAnimationFrame(this.drawFrame);
+    }
+  }
 
-    this.zoomBoard(this.options.zoom);
-    this.zoomBoard(this.options.zoom);
-    this.clearAllCanvas();
-    this.drawBoard();
-    this.drawStones();
-    this.drawMarkup();
-    if (this.options.showOwnership) this.drawOwnership();
-    this.drawCursor();
-    if (this.options.showAnalysis) this.drawAnalysis();
+  private drawFrame = () => {
+    this.scheduledFrame = undefined;
+    this.renderChanges();
+    if (this.effects.length === 0) return;
+    this.effects = this.effects.filter(effect => effect.play());
+    if (this.effects.length > 0) this.scheduleRender();
+  };
+
+  render() {
+    this.dirtyLayers = Layer.All;
+    this.renderChanges();
+  }
+
+  renderChanges() {
+    if (!this.canvas?.width) return;
+    const layers = this.dirtyLayers;
+    this.dirtyLayers = Layer.None;
+    if (layers & Layer.Geometry) {
+      if (this.mat[0]) this.options.boardSize = this.mat[0].length;
+      this.zoomBoard(this.options.zoom);
+    }
+    if (layers & Layer.Board) this.drawBoard();
+    if (layers & Layer.Stones) this.drawStones();
+    if (layers & Layer.Markup) this.drawMarkup();
+    if (layers & Layer.Cursor) this.drawCursor();
+    if (layers & Layer.Analysis) {
+      if (this.options.showAnalysis && this.analysis) this.drawAnalysis();
+      else this.clearAnalysisCanvas();
+    }
+    if (layers & Layer.Ownership) {
+      if (this.options.showOwnership && this.analysis?.ownership)
+        this.drawOwnership();
+      else this.clearOwnershipCanvas();
+    }
+    if (layers & Layer.Effects) {
+      this.effects = [];
+      this.clearCanvas(this.effectCanvas);
+    }
   }
 
   renderInOneCanvas(canvas = this.canvas) {
-    this.clearAllCanvas();
+    this.clearCanvas(canvas);
     this.drawBoard(canvas, false);
     this.drawStones(this.mat, canvas, false);
     this.drawMarkup(this.mat, this.markup, canvas, false);
@@ -1103,32 +1085,31 @@ export class GhostBan {
 
   drawAnalysis = (analysis = this.analysis) => {
     const canvas = this.analysisCanvas;
-    const {
-      theme = Theme.BlackAndWhite,
-      analysisPointTheme,
-      boardSize,
-      forceAnalysisBoardSize,
-    } = this.options;
+    const {theme, analysisPointTheme, boardSize} = this.options;
     const {mat, markup} = this;
     if (!canvas || !analysis) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     this.clearAnalysisCanvas();
+    if (!analysis.moveInfos.some(move => move.move && move.move !== 'pass'))
+      return;
+
     const {rootInfo} = analysis;
+    const rowOffset = boardSize - JSON.parse(analysis.id).by;
+    const {space, scaledPadding} = this.calcSpaceAndPadding();
+    const policy =
+      analysisPointTheme === AnalysisPointTheme.Scenario
+        ? analysis.humanPolicy
+        : undefined;
+    const customAnalysisPointRenderer =
+      this.options.customAnalysisPointRenderers?.[analysisPointTheme];
     analysis.moveInfos.forEach(m => {
       if (!m.move || m.move === 'pass') return;
-      const idObj = JSON.parse(analysis.id);
-      let analysisBoardSize = boardSize;
-      const offsetedMove = offsetA1Move(
-        m.move,
-        0,
-        analysisBoardSize - idObj.by
-      );
-      if (!offsetedMove) return;
-      let {x: i, y: j} = a1ToPos(offsetedMove);
-      if (i < 0 || j < 0 || i >= mat.length || j >= mat[0].length) return;
-      if (mat[i][j] !== 0) return;
-      const {space, scaledPadding} = this.calcSpaceAndPadding();
+      const {x: i, y: row} = a1ToPos(m.move);
+      const j = row + rowOffset;
+      if (i < 0 || row < 0 || j < 0 || i >= mat.length || j >= mat[0].length)
+        return;
+      if (mat[i][j] !== Ki.Empty) return;
       const x = scaledPadding + i * space;
       const y = scaledPadding + j * space;
       const ratio = 0.46;
@@ -1168,17 +1149,8 @@ export class GhostBan {
         outlineColor = this.getThemeProperty(ThemePropertyKey.NeutralNodeColor);
       }
 
-      let policyValue: number | undefined;
-      // Convert m.move to row-major index for policy array
-      // KataGo's policy array is stored in row-major order: policy[row * boardSize + col]
-      const {x: col, y: row} = a1ToPos(m.move);
-      const policyIndex = row * analysisBoardSize + col;
-
-      if (analysisPointTheme === AnalysisPointTheme.Scenario) {
-        if (analysis.humanPolicy && analysis.humanPolicy.length > 0) {
-          policyValue = analysis.humanPolicy[policyIndex];
-        }
-      }
+      // KataGo policy is row-major in the input coordinates.
+      const policyValue = policy?.[row * boardSize + i];
 
       const pointOptions = {
         ctx,
@@ -1191,8 +1163,6 @@ export class GhostBan {
         theme: analysisPointTheme,
         outlineColor,
       };
-      const customAnalysisPointRenderer =
-        this.options.customAnalysisPointRenderers?.[analysisPointTheme];
       if (customAnalysisPointRenderer) {
         customAnalysisPointRenderer(pointOptions);
       } else {
@@ -1229,7 +1199,7 @@ export class GhostBan {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    if (clear) this.clearOwnershipCanvas();
+    if (clear) this.clearCanvas(canvas);
 
     const {space, scaledPadding} = this.calcSpaceAndPadding();
     const {boardSize} = this.options;
@@ -1284,180 +1254,149 @@ export class GhostBan {
     clear = true
   ) => {
     const canvas = markupCanvas;
-    const {theme} = this.options;
-    if (canvas) {
-      if (clear) this.clearCanvas(canvas);
-      for (let i = 0; i < markup.length; i++) {
-        for (let j = 0; j < markup[i].length; j++) {
-          const values = markup[i][j];
-          values?.split('|').forEach(value => {
-            if (value !== null && value !== '') {
-              const {space, scaledPadding} = this.calcSpaceAndPadding();
-              const x = scaledPadding + i * space;
-              const y = scaledPadding + j * space;
-              const ki = mat[i][j];
-              let markup;
-              const ctx = canvas.getContext('2d');
+    const ctx = canvas?.getContext('2d');
+    if (!ctx) return;
+    if (clear) this.clearCanvas(canvas);
+    const {space, scaledPadding} = this.calcSpaceAndPadding();
+    const themeContext = this.createThemeContext();
+    for (let i = 0; i < markup.length; i++) {
+      for (let j = 0; j < markup[i].length; j++) {
+        const values = markup[i][j];
+        if (!values) continue;
+        values.split('|').forEach(value => {
+          if (value !== '') {
+            const x = scaledPadding + i * space;
+            const y = scaledPadding + j * space;
+            const ki = mat[i][j];
+            let markup;
+            switch (value) {
+              case Markup.Circle: {
+                markup = new CircleMarkup(ctx, x, y, space, ki, themeContext);
+                break;
+              }
+              case Markup.Current: {
+                markup = new CircleSolidMarkup(
+                  ctx,
+                  x,
+                  y,
+                  space,
+                  ki,
+                  themeContext,
+                );
+                break;
+              }
+              case Markup.PositiveActiveNode:
+              case Markup.PositiveDashedActiveNode:
+              case Markup.PositiveDottedActiveNode:
+              case Markup.NegativeActiveNode:
+              case Markup.NegativeDashedActiveNode:
+              case Markup.NegativeDottedActiveNode:
+              case Markup.NeutralActiveNode:
+              case Markup.NeutralDashedActiveNode:
+              case Markup.NeutralDottedActiveNode:
+              case Markup.WarningActiveNode:
+              case Markup.WarningDashedActiveNode:
+              case Markup.WarningDottedActiveNode:
+              case Markup.DefaultActiveNode:
+              case Markup.DefaultDashedActiveNode:
+              case Markup.DefaultDottedActiveNode: {
+                let {color, lineDash} = this.nodeMarkupStyles[value];
 
-              if (ctx) {
-                switch (value) {
-                  case Markup.Circle: {
-                    markup = new CircleMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext()
-                    );
-                    break;
-                  }
-                  case Markup.Current: {
-                    markup = new CircleSolidMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext()
-                    );
-                    break;
-                  }
-                  case Markup.PositiveActiveNode:
-                  case Markup.PositiveDashedActiveNode:
-                  case Markup.PositiveDottedActiveNode:
-                  case Markup.NegativeActiveNode:
-                  case Markup.NegativeDashedActiveNode:
-                  case Markup.NegativeDottedActiveNode:
-                  case Markup.NeutralActiveNode:
-                  case Markup.NeutralDashedActiveNode:
-                  case Markup.NeutralDottedActiveNode:
-                  case Markup.WarningActiveNode:
-                  case Markup.WarningDashedActiveNode:
-                  case Markup.WarningDottedActiveNode:
-                  case Markup.DefaultActiveNode:
-                  case Markup.DefaultDashedActiveNode:
-                  case Markup.DefaultDottedActiveNode: {
-                    let {color, lineDash} = this.nodeMarkupStyles[value];
-
-                    markup = new ActiveNodeMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext(),
-                      Markup.Circle
-                    );
-                    markup.setColor(color);
-                    markup.setLineDash(lineDash);
-                    break;
-                  }
-                  case Markup.PositiveNode:
-                  case Markup.PositiveDashedNode:
-                  case Markup.PositiveDottedNode:
-                  case Markup.NegativeNode:
-                  case Markup.NegativeDashedNode:
-                  case Markup.NegativeDottedNode:
-                  case Markup.NeutralNode:
-                  case Markup.NeutralDashedNode:
-                  case Markup.NeutralDottedNode:
-                  case Markup.WarningNode:
-                  case Markup.WarningDashedNode:
-                  case Markup.WarningDottedNode:
-                  case Markup.DefaultNode:
-                  case Markup.DefaultDashedNode:
-                  case Markup.DefaultDottedNode:
-                  case Markup.Node: {
-                    let {color, lineDash} = this.nodeMarkupStyles[value];
-                    markup = new NodeMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext(),
-                      Markup.Circle
-                    );
-                    markup.setColor(color);
-                    markup.setLineDash(lineDash);
-                    break;
-                  }
-                  case Markup.Square: {
-                    markup = new SquareMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext()
-                    );
-                    break;
-                  }
-                  case Markup.Triangle: {
-                    markup = new TriangleMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext()
-                    );
-                    break;
-                  }
-                  case Markup.Cross: {
-                    markup = new CrossMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext()
-                    );
-                    break;
-                  }
-                  case Markup.Highlight: {
-                    markup = new HighlightMarkup(
-                      ctx,
-                      x,
-                      y,
-                      space,
-                      ki,
-                      this.createThemeContext()
-                    );
-                    break;
-                  }
-                  default: {
-                    const customRenderer = this.customMarkupRenderers[value];
-                    if (customRenderer) {
-                      customRenderer({
-                        ctx,
-                        x,
-                        y,
-                        s: space,
-                        ki,
-                        themeContext: this.createThemeContext(),
-                        value,
-                      });
-                    } else if (value !== '') {
-                      markup = new TextMarkup(
-                        ctx,
-                        x,
-                        y,
-                        space,
-                        ki,
-                        this.createThemeContext(),
-                        value
-                      );
-                    }
-                    break;
-                  }
+                markup = new ActiveNodeMarkup(
+                  ctx,
+                  x,
+                  y,
+                  space,
+                  ki,
+                  themeContext,
+                  Markup.Circle,
+                );
+                markup.setColor(color);
+                markup.setLineDash(lineDash);
+                break;
+              }
+              case Markup.PositiveNode:
+              case Markup.PositiveDashedNode:
+              case Markup.PositiveDottedNode:
+              case Markup.NegativeNode:
+              case Markup.NegativeDashedNode:
+              case Markup.NegativeDottedNode:
+              case Markup.NeutralNode:
+              case Markup.NeutralDashedNode:
+              case Markup.NeutralDottedNode:
+              case Markup.WarningNode:
+              case Markup.WarningDashedNode:
+              case Markup.WarningDottedNode:
+              case Markup.DefaultNode:
+              case Markup.DefaultDashedNode:
+              case Markup.DefaultDottedNode:
+              case Markup.Node: {
+                let {color, lineDash} = this.nodeMarkupStyles[value];
+                markup = new NodeMarkup(
+                  ctx,
+                  x,
+                  y,
+                  space,
+                  ki,
+                  themeContext,
+                  Markup.Circle,
+                );
+                markup.setColor(color);
+                markup.setLineDash(lineDash);
+                break;
+              }
+              case Markup.Square: {
+                markup = new SquareMarkup(ctx, x, y, space, ki, themeContext);
+                break;
+              }
+              case Markup.Triangle: {
+                markup = new TriangleMarkup(ctx, x, y, space, ki, themeContext);
+                break;
+              }
+              case Markup.Cross: {
+                markup = new CrossMarkup(ctx, x, y, space, ki, themeContext);
+                break;
+              }
+              case Markup.Highlight: {
+                markup = new HighlightMarkup(
+                  ctx,
+                  x,
+                  y,
+                  space,
+                  ki,
+                  themeContext,
+                );
+                break;
+              }
+              default: {
+                const customRenderer = this.customMarkupRenderers[value];
+                if (customRenderer) {
+                  customRenderer({
+                    ctx,
+                    x,
+                    y,
+                    s: space,
+                    ki,
+                    themeContext: themeContext,
+                    value,
+                  });
+                } else if (value !== '') {
+                  markup = new TextMarkup(
+                    ctx,
+                    x,
+                    y,
+                    space,
+                    ki,
+                    themeContext,
+                    value,
+                  );
                 }
-                markup?.draw();
+                break;
               }
             }
-          });
-        }
+            markup?.draw();
+          }
+        });
       }
     }
   };
@@ -1468,7 +1407,7 @@ export class GhostBan {
     this.drawBoardLine(board);
     this.drawStars(board);
     if (this.options.coordinate) {
-      this.drawCoordinate();
+      this.drawCoordinate(board);
     }
   };
 
@@ -1557,22 +1496,19 @@ export class GhostBan {
         ? board.width * adaptiveFactor
         : boardLineWidth;
 
+      const mobile = isMobileDevice();
+      const highlight = mobile && this.touchMoving;
       const [cursorX, cursorY] = cursorPosition;
       const isValidPosition =
         cursorX >= 0 &&
         cursorY >= 0 &&
         cursorX < boardSize &&
         cursorY < boardSize;
-      const isNotBlocked =
-        isValidPosition && preventMoveMat[cursorX][cursorY] === 0;
-      const canPlaceStone = canMove(
-        mat,
-        cursorX,
-        cursorY,
-        this.turn,
-        this.previousBoardState
-      );
-      const allowMove = canPlaceStone && isNotBlocked;
+      const allowMove =
+        highlight &&
+        isValidPosition &&
+        preventMoveMat[cursorX]?.[cursorY] === 0 &&
+        canMove(mat, cursorX, cursorY, this.turn, this.previousBoardState);
 
       for (let i = visibleArea[0][0]; i <= visibleArea[0][1]; i++) {
         ctx.beginPath();
@@ -1584,11 +1520,7 @@ export class GhostBan {
         } else {
           ctx.lineWidth = lineWidth;
         }
-        if (
-          isMobileDevice() &&
-          i === this.cursorPosition[0] &&
-          this.touchMoving
-        ) {
+        if (highlight && i === cursorPosition[0]) {
           ctx.lineWidth = ctx.lineWidth * touchingFactor;
           ctx.strokeStyle = allowMove ? activeColor : inactiveColor;
         } else {
@@ -1598,15 +1530,15 @@ export class GhostBan {
           i === 0 || i === boardSize - 1
             ? scaledPadding + visibleArea[1][0] * space - edgeLineWidth / 2
             : scaledPadding + visibleArea[1][0] * space;
-        if (isMobileDevice()) {
-          startPointY += dpr / 2;
+        if (mobile) {
+          startPointY += this.pixelRatio / 2;
         }
         let endPointY =
           i === 0 || i === boardSize - 1
             ? space * visibleArea[1][1] + scaledPadding + edgeLineWidth / 2
             : space * visibleArea[1][1] + scaledPadding;
-        if (isMobileDevice()) {
-          endPointY -= dpr / 2;
+        if (mobile) {
+          endPointY -= this.pixelRatio / 2;
         }
         if (visibleArea[1][0] > 0) startPointY -= extendSpace;
         if (visibleArea[1][1] < boardSize - 1) endPointY += extendSpace;
@@ -1625,11 +1557,7 @@ export class GhostBan {
         } else {
           ctx.lineWidth = lineWidth;
         }
-        if (
-          isMobileDevice() &&
-          i === this.cursorPosition[1] &&
-          this.touchMoving
-        ) {
+        if (highlight && i === cursorPosition[1]) {
           ctx.lineWidth = ctx.lineWidth * touchingFactor;
           ctx.strokeStyle = allowMove ? activeColor : inactiveColor;
         } else {
@@ -1643,11 +1571,11 @@ export class GhostBan {
           i === 0 || i === boardSize - 1
             ? space * visibleArea[0][1] + scaledPadding + edgeLineWidth / 2
             : space * visibleArea[0][1] + scaledPadding;
-        if (isMobileDevice()) {
-          startPointX += dpr / 2;
+        if (mobile) {
+          startPointX += this.pixelRatio / 2;
         }
-        if (isMobileDevice()) {
-          endPointX -= dpr / 2;
+        if (mobile) {
+          endPointX -= this.pixelRatio / 2;
         }
 
         if (visibleArea[0][0] > 0) startPointX -= extendSpace;
@@ -1697,8 +1625,8 @@ export class GhostBan {
     }
   };
 
-  drawCoordinate = () => {
-    const {board, options, visibleArea} = this;
+  drawCoordinate = (board = this.board) => {
+    const {options, visibleArea} = this;
     if (!board) return;
     const {boardSize, zoom, padding, theme} = options;
     const boardLineExtent = this.getThemeProperty('boardLineExtent');
@@ -1832,35 +1760,30 @@ export class GhostBan {
   };
 
   playEffect = (mat = this.mat, effectMat = this.effectMat, clear = true) => {
-    const canvas = this.effectCanvas;
+    const ctx = this.effectCanvas?.getContext('2d');
+    if (!ctx) return;
+    this.renderChanges();
+    if (clear) {
+      this.effects = [];
+      this.clearCanvas(this.effectCanvas);
+    }
 
-    if (canvas) {
-      if (clear) this.clearCanvas(canvas);
-      for (let i = 0; i < effectMat.length; i++) {
-        for (let j = 0; j < effectMat[i].length; j++) {
-          const value = effectMat[i][j];
-          const {space, scaledPadding} = this.calcSpaceAndPadding();
+    const {space, scaledPadding} = this.calcSpaceAndPadding();
+    for (let i = 0; i < effectMat.length; i++) {
+      for (let j = 0; j < effectMat[i].length; j++) {
+        if (effectMat[i][j] === Effect.Ban) {
           const x = scaledPadding + i * space;
           const y = scaledPadding + j * space;
-          const ki = mat[i][j];
-          let effect;
-          const ctx = canvas.getContext('2d');
-
-          if (ctx) {
-            switch (value) {
-              case Effect.Ban: {
-                effect = new BanEffect(ctx, x, y, space, ki);
-                effect.play();
-                break;
-              }
-            }
-            effectMat[i][j] = Effect.None;
-          }
+          this.effects.push(new BanEffect(ctx, x, y, space, mat[i][j]));
         }
+        effectMat[i][j] = Effect.None;
       }
+    }
+    if (effectMat !== this.effectMat) {
       const {boardSize} = this.options;
       this.setEffectMat(empty([boardSize, boardSize]));
     }
+    if (this.effects.length > 0) this.scheduleRender();
   };
 
   drawCursor = () => {
@@ -1958,101 +1881,56 @@ export class GhostBan {
     canvas = this.canvas,
     clear = true
   ) => {
-    const {theme = Theme.BlackAndWhite, themeResources} = this.options;
-    if (clear) this.clearCanvas();
-    if (canvas) {
-      for (let i = 0; i < mat.length; i++) {
-        for (let j = 0; j < mat[i].length; j++) {
-          const value = mat[i][j];
-          if (value !== 0) {
-            const ctx = canvas.getContext('2d');
-            if (ctx) {
-              setImageSmoothingQuality(ctx);
-              const {space, scaledPadding} = this.calcSpaceAndPadding();
-              const x = scaledPadding + i * space;
-              const y = scaledPadding + j * space;
-              const ratio = this.getThemeProperty('stoneRatio');
-              ctx.save();
-              if (
-                theme !== Theme.Subdued &&
-                theme !== Theme.BlackAndWhite &&
-                theme !== Theme.Flat &&
-                theme !== Theme.Warm &&
-                theme !== Theme.Dark &&
-                theme !== Theme.HighContrast
-              ) {
-                ctx.shadowOffsetX = 3;
-                ctx.shadowOffsetY = 3;
-                ctx.shadowColor = this.getThemeProperty('shadowColor');
-                ctx.shadowBlur = 8;
-              } else {
-                ctx.shadowOffsetX = 0;
-                ctx.shadowOffsetY = 0;
-                ctx.shadowBlur = 0;
-              }
-              let stone;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    if (clear) this.clearCanvas(canvas);
+    setImageSmoothingQuality(ctx);
 
-              switch (theme) {
-                case Theme.BlackAndWhite:
-                case Theme.Flat:
-                case Theme.Warm:
-                case Theme.HighContrast: {
-                  stone = new FlatStone(
-                    ctx,
-                    x,
-                    y,
-                    value,
-                    this.createThemeContext()
-                  );
-                  stone.setSize(space * ratio * 2);
-                  break;
-                }
-                case Theme.Dark: {
-                  stone = new FlatStone(
-                    ctx,
-                    x,
-                    y,
-                    value,
-                    this.createThemeContext()
-                  );
-                  stone.setSize(space * ratio * 2);
-                  break;
-                }
-                default: {
-                  const boardPixelSize = canvas?.width || 512;
-                  const resources = getThemeResources(
-                    theme,
-                    themeResources,
-                    boardPixelSize
-                  );
-                  if (resources) {
-                    const blacks = resources.blacks.map(
-                      (i: string) => images[i]
-                    );
-                    const whites = resources.whites.map(
-                      (i: string) => images[i]
-                    );
-                    const mod = i + 10 + j;
-                    stone = new ImageStone(
-                      ctx,
-                      x,
-                      y,
-                      value,
-                      mod,
-                      blacks,
-                      whites,
-                      this.createThemeContext()
-                    );
-                    stone.setSize(space * ratio * 2);
-                  }
-                }
-              }
-              stone?.draw();
-              ctx.restore();
-            }
-          }
-        }
+    const {theme, themeResources} = this.options;
+    const flat =
+      theme === Theme.BlackAndWhite ||
+      theme === Theme.Flat ||
+      theme === Theme.Warm ||
+      theme === Theme.Dark ||
+      theme === Theme.HighContrast;
+    const resources = flat
+      ? null
+      : getThemeResources(theme, themeResources, canvas.width);
+    const blacks = resources?.blacks.map(url => images[url]) ?? [];
+    const whites = resources?.whites.map(url => images[url]) ?? [];
+    if (!flat && !resources) return;
+
+    const {space, scaledPadding} = this.calcSpaceAndPadding();
+    const size = space * this.getThemeProperty('stoneRatio') * 2;
+    const themeContext = this.createThemeContext();
+    const shadow = !flat && theme !== Theme.Subdued;
+    ctx.save();
+    ctx.shadowOffsetX = ctx.shadowOffsetY = shadow ? 3 : 0;
+    ctx.shadowBlur = shadow ? 8 : 0;
+    if (shadow) ctx.shadowColor = this.getThemeProperty('shadowColor');
+
+    for (let i = 0; i < mat.length; i++) {
+      for (let j = 0; j < mat[i].length; j++) {
+        const value = mat[i][j];
+        if (value === Ki.Empty) continue;
+        const x = scaledPadding + i * space;
+        const y = scaledPadding + j * space;
+        const stone = flat
+          ? new FlatStone(ctx, x, y, value, themeContext)
+          : new ImageStone(
+              ctx,
+              x,
+              y,
+              value,
+              i + 10 + j,
+              blacks,
+              whites,
+              themeContext,
+            );
+        stone.setSize(size);
+        stone.draw();
       }
     }
+    ctx.restore();
   };
 }

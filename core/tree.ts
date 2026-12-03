@@ -75,10 +75,10 @@ class TNode {
     const path: TNode[] = [];
     let current: TNode | undefined = this;
     while (current) {
-      path.unshift(current);
+      path.push(current);
       current = current.parent;
     }
-    return path;
+    return path.reverse();
   }
 
   getIndex(): number {
@@ -121,14 +121,14 @@ class TNode {
   }
 
   walk(fn: (node: TNode) => boolean | void): void {
-    const walkRecursive = (node: TNode): boolean => {
-      if (fn(node) === false) return false;
-      for (const child of node.children) {
-        if (walkRecursive(child) === false) return false;
+    const stack: TNode[] = [this];
+    while (stack.length > 0) {
+      const node = stack.pop()!;
+      if (fn(node) === false) return;
+      for (let index = node.children.length - 1; index >= 0; index--) {
+        stack.push(node.children[index]);
       }
-      return true;
-    };
-    walkRecursive(this);
+    }
   }
 
   first(fn: (node: TNode) => boolean): TNode | undefined {
@@ -209,16 +209,14 @@ class TreeModel {
     const children = (model as any)[prop];
 
     if (Array.isArray(children)) {
-      if (this.config.modelComparatorFn) {
-        (model as any)[prop] = mergeSort(
-          this.config.modelComparatorFn,
-          children
-        );
-      }
-      for (const childModel of (model as any)[prop]) {
-        const childNode = this.parse(childModel);
-        addChild(node, childNode);
-      }
+      const compare = this.config.modelComparatorFn;
+      const ordered = compare ? mergeSort(compare, children) : children;
+      (model as any)[prop] = ordered;
+      node.children = ordered.map(childModel => {
+        const child = this.parse(childModel);
+        child.parent = node;
+        return child;
+      });
     }
 
     return node;

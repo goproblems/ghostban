@@ -53,8 +53,8 @@ import {
 } from './types';
 
 import {Center} from './types';
-import {canMove, execCapture} from './boardcore';
-export {canMove, execCapture};
+import {canMove, execCapture, placeStone, tryMove} from './boardcore';
+export {canMove, execCapture, tryMove};
 
 import {Sgf} from './core/sgf';
 
@@ -774,7 +774,7 @@ export const initialRootNode = (
     moveAnnotationProps: [],
     customProps: [],
   });
-  const hash = calcHash(root);
+  const hash = calcHash(root).slice(0, 6);
   root.model.id = hash;
 
   return root;
@@ -796,9 +796,14 @@ export const buildMoveNode = (
   const tree = new TreeModel();
   const moveProp = MoveProp.from(move);
   const hash = calcHash(parentNode, [moveProp]);
+  let id = hash;
+  let occurrence = 2;
+  while (parentNode?.children.some(child => child.model.id === id)) {
+    id = hash + '-' + occurrence++;
+  }
   let number = 1;
   if (parentNode) number = getNodeNumber(parentNode) + 1;
-  const nodeData = initNodeData(hash, number);
+  const nodeData = initNodeData(id, number);
   nodeData.moveProps = [moveProp];
 
   const node = tree.parse({
@@ -1237,8 +1242,8 @@ export function calcVisibleArea(
 export function move(mat: number[][], i: number, j: number, ki: number) {
   if (i < 0 || j < 0) return mat;
   const newMat = cloneMatrix(mat);
-  newMat[i][j] = ki;
-  return execCapture(newMat, i, j, -ki);
+  placeStone(newMat, i, j, ki);
+  return newMat;
 }
 
 export type A1MoveReplayStone = {
@@ -1281,7 +1286,7 @@ export function showA1Moves(
   let newMat = cloneMatrix(mat);
   let hasMoved = false;
   let lastMove: A1MoveReplayStone | null = null;
-  const stonesByPoint = new Map<string, A1MoveReplayStone>();
+  const stonesByPoint = new Map<number, A1MoveReplayStone>();
 
   moves.forEach((move, index) => {
     const point = a1MoveToPoint(move, boardSize);
@@ -1295,13 +1300,11 @@ export function showA1Moves(
       return;
     }
 
-    if (isCaptured && !canMove(newMat, point.x, point.y, ki)) {
-      return;
-    }
-
     if (isCaptured) {
-      newMat[point.x][point.y] = ki;
-      newMat = execCapture(newMat, point.x, point.y, -ki);
+      const next = tryMove(newMat, point.x, point.y, ki);
+      if (!next) return;
+      newMat = next.mat;
+      for (const index of next.captured) stonesByPoint.delete(index);
     } else {
       newMat[point.x][point.y] = ki;
     }
@@ -1313,15 +1316,8 @@ export function showA1Moves(
       ki,
       index: index + 1,
     };
-    stonesByPoint.set(`${point.x},${point.y}`, stone);
-
-    Array.from(stonesByPoint.entries()).forEach(([key, currentStone]) => {
-      if (newMat[currentStone.x][currentStone.y] !== currentStone.ki) {
-        stonesByPoint.delete(key);
-      }
-    });
-
-    lastMove = stonesByPoint.get(`${point.x},${point.y}`) ?? null;
+    stonesByPoint.set(point.x * boardSize + point.y, stone);
+    lastMove = stone;
   });
 
   return {
@@ -1348,9 +1344,9 @@ export function showKi(mat: number[][], steps: string[], isCaptured = true) {
       ki: number;
     } = sgfToPos(str);
     if (isCaptured) {
-      if (canMove(newMat, x, y, ki)) {
-        newMat[x][y] = ki;
-        newMat = execCapture(newMat, x, y, -ki);
+      const next = tryMove(newMat, x, y, ki);
+      if (next) {
+        newMat = next.mat;
         hasMoved = true;
       }
     } else {
@@ -1365,7 +1361,18 @@ export function showKi(mat: number[][], steps: string[], isCaptured = true) {
   };
 }
 
-// TODO:
+const getOrAddMoveNode = (parent: TNode, i: number, j: number, color: Ki) => {
+  const value = SGF_LETTERS[i] + SGF_LETTERS[j];
+  const token = color === Ki.Black ? 'B' : 'W';
+  const child = parent.children.find(node => {
+    const move = node.model.moveProps[0];
+    return move?.token === token && move.value === value;
+  });
+  return (
+    child ?? parent.addChild(buildMoveNode(token + '[' + value + ']', parent))
+  );
+};
+
 export const handleMove = (
   mat: number[][],
   i: number,
@@ -1375,25 +1382,11 @@ export const handleMove = (
   onAfterMove: (node: TNode, isMoved: boolean) => void
 ) => {
   if (turn === Ki.Empty) return;
-  if (canMove(mat, i, j, turn)) {
-    // dispatch(uiSlice.actions.setTurn(-turn));
-    const value = SGF_LETTERS[i] + SGF_LETTERS[j];
-    const token = turn === Ki.Black ? 'B' : 'W';
-    const hash = calcHash(currentNode, [MoveProp.from(`${token}[${value}]`)]);
-    const filtered = currentNode.children.filter(
-      (n: TNode) => n.model.id === hash
-    );
-    let node: TNode;
-    if (filtered.length > 0) {
-      node = filtered[0];
-    } else {
-      node = buildMoveNode(`${token}[${value}]`, currentNode);
-      currentNode.addChild(node);
-    }
-    if (onAfterMove) onAfterMove(node, true);
-  } else {
-    if (onAfterMove) onAfterMove(currentNode, false);
-  }
+  const allowed = canMove(mat, i, j, turn);
+  onAfterMove?.(
+    allowed ? getOrAddMoveNode(currentNode, i, j, turn) : currentNode,
+    allowed,
+  );
 };
 
 /**
@@ -1487,25 +1480,12 @@ export const addMoveToCurrentNode = (
     parentMat !== undefined
       ? parentMat
       : currentNode.parent
-        ? calcMatAndMarkup(currentNode.parent).mat
+        ? calcPosition(currentNode.parent).mat
         : null;
 
-  let node;
   if (canMove(mat, i, j, ki, previousBoardState)) {
-    const value = SGF_LETTERS[i] + SGF_LETTERS[j];
-    const token = ki === Ki.Black ? 'B' : 'W';
-    const hash = calcHash(currentNode, [MoveProp.from(`${token}[${value}]`)]);
-    const filtered = currentNode.children.filter(
-      (n: TNode) => n.model.id === hash
-    );
-    if (filtered.length > 0) {
-      node = filtered[0];
-    } else {
-      node = buildMoveNode(`${token}[${value}]`, currentNode);
-      currentNode.addChild(node);
-    }
+    return getOrAddMoveNode(currentNode, i, j, ki);
   }
-  return node;
 };
 
 export const calcPreventMoveMatForDisplayOnly = (
@@ -1582,8 +1562,7 @@ export const calcVariationsMarkup = (
   activeIndex: number = 0,
   defaultBoardSize = 19
 ) => {
-  const res = calcMatAndMarkup(node);
-  const {mat, markup} = res;
+  const {mat, markup} = calcPosition(node);
   const size = extractBoardSize(node, defaultBoardSize);
 
   if (node.hasChildren()) {
@@ -1658,125 +1637,133 @@ export const detectST = (node: TNode) => {
   return {showVariationsMarkup, showChildrenMarkup, showSiblingsMarkup};
 };
 
-/**
- * Calculates the mat and markup arrays based on the currentNode and defaultBoardSize.
- * @param currentNode The current node in the tree.
- * @param defaultBoardSize The default size of the board (optional, default is 19).
- * @returns An object containing the mat/visibleAreaMat/markup/numMarkup arrays.
- */
-export const calcMatAndMarkup = (currentNode: TNode, defaultBoardSize = 19) => {
-  const path = currentNode.getPath();
+type PositionFrame = {
+  node: TNode;
+  key: string;
+  mat: number[][];
+  numbers: string[][];
+  setupCount: number;
+};
+
+const positionPaths = new WeakMap<
+  TNode,
+  {size: number; frames: PositionFrame[]}
+>();
+
+const readPosition = (path: TNode[], size: number) => {
   const root = path[0];
+  let cache = positionPaths.get(root);
+  if (!cache || cache.size !== size) {
+    cache = {size, frames: []};
+    positionPaths.set(root, cache);
+  }
+  const {frames} = cache;
+  for (let index = 0; index < path.length; index++) {
+    const node = path[index];
+    const {moveProps, setupProps, number} = node.model;
+    const firstChild = path.length === 1 && root.children[0];
+    const setup =
+      !setupProps.length &&
+      firstChild &&
+      isSetupNode(firstChild) &&
+      !isMoveNode(firstChild)
+        ? firstChild.model.setupProps
+        : setupProps;
+    // The editor can mutate properties in place. Validate the shared prefix
+    // before using any snapshots from it.
+    const key =
+      number +
+      ':' +
+      setupProps.length +
+      ':' +
+      moveProps.map(prop => prop.toString()).join('') +
+      ':' +
+      setup.map(prop => prop.toString()).join('');
+    const cached = frames[index];
+    if (cached?.node === node && cached.key === key) continue;
+    frames.length = index;
 
-  let li, lj;
-  let setupCount = 0;
-  const size = extractBoardSize(currentNode, defaultBoardSize);
-  let mat = zeros([size, size]);
-  const visibleAreaMat = zeros([size, size]);
-  const markup = empty([size, size]);
-  const numMarkup = empty([size, size]);
-
-  path.forEach((node, index) => {
-    const {moveProps, setupProps, rootProps} = node.model;
-    if (setupProps.length > 0) setupCount += 1;
-
-    moveProps.forEach((m: MoveProp) => {
-      const i = SGF_LETTERS.indexOf(m.value[0]);
-      const j = SGF_LETTERS.indexOf(m.value[1]);
-      if (i < 0 || j < 0) return;
-      if (i < size && j < size) {
-        li = i;
-        lj = j;
-        mat = move(mat, i, j, m.token === 'B' ? Ki.Black : Ki.White);
-
-        if (li !== undefined && lj !== undefined && li >= 0 && lj >= 0) {
-          numMarkup[li][lj] = (
-            node.model.number || index - setupCount
-          ).toString();
-        }
-
-        if (index === path.length - 1) {
-          markup[li][lj] = Markup.Current;
-        }
-      }
-    });
-
-    // Setup props should override move props
-    setupProps.forEach((setup: any) => {
-      setup.values.forEach((value: any) => {
-        const i = SGF_LETTERS.indexOf(value[0]);
-        const j = SGF_LETTERS.indexOf(value[1]);
-        if (i < 0 || j < 0) return;
-        if (i < size && j < size) {
-          li = i;
-          lj = j;
-          mat[i][j] = setup.token === 'AB' ? 1 : -1;
-          if (setup.token === 'AE') mat[i][j] = 0;
-        }
-      });
-    });
-
-    // If the root node does not include any setup properties
-    // check whether its first child is a setup node (i.e., a non-move node)
-    // and apply its setup properties instead
-    if (setupProps.length === 0 && currentNode.isRoot()) {
-      const firstChildNode = currentNode.children[0];
-      if (
-        firstChildNode &&
-        isSetupNode(firstChildNode) &&
-        !isMoveNode(firstChildNode)
-      ) {
-        const setupProps = firstChildNode.model.setupProps;
-        setupProps.forEach((setup: any) => {
-          setup.values.forEach((value: any) => {
-            const i = SGF_LETTERS.indexOf(value[0]);
-            const j = SGF_LETTERS.indexOf(value[1]);
-            if (i < 0 || j < 0) return;
-            if (i < size && j < size) {
-              li = i;
-              lj = j;
-              mat[i][j] = setup.token === 'AB' ? 1 : -1;
-              if (setup.token === 'AE') mat[i][j] = 0;
-            }
-          });
-        });
+    const parent = frames[index - 1];
+    const mat = parent ? cloneMatrix(parent.mat) : zeros([size, size]);
+    const numbers = parent
+      ? parent.numbers.map(row => [...row])
+      : empty([size, size]);
+    const setupCount =
+      (parent?.setupCount ?? 0) + Number(setupProps.length > 0);
+    const removed: number[] = [];
+    for (const move of moveProps) {
+      const x = SGF_LETTERS.indexOf(move.value[0]);
+      const y = SGF_LETTERS.indexOf(move.value[1]);
+      if (x < 0 || y < 0 || x >= size || y >= size) continue;
+      const captured = placeStone(
+        mat,
+        x,
+        y,
+        move.token === 'B' ? Ki.Black : Ki.White,
+      );
+      numbers[x][y] = String(number || index - setupCount);
+      for (const point of captured) removed.push(point);
+    }
+    for (const prop of setup) {
+      for (const value of prop.values) {
+        const x = SGF_LETTERS.indexOf(value[0]);
+        const y = SGF_LETTERS.indexOf(value[1]);
+        if (x < 0 || y < 0 || x >= size || y >= size) continue;
+        mat[x][y] =
+          prop.token === 'AB'
+            ? Ki.Black
+            : prop.token === 'AE'
+              ? Ki.Empty
+              : Ki.White;
+        if (prop.token === 'AE') removed.push(x * size + y);
       }
     }
+    for (const point of removed) {
+      const x = Math.floor(point / size);
+      const y = point % size;
+      if (mat[x][y] === Ki.Empty) numbers[x][y] = '';
+    }
+    frames.push({node, key, mat, numbers, setupCount});
+  }
 
-    // Clear number when stones are captured
-    for (let i = 0; i < size; i++) {
-      for (let j = 0; j < size; j++) {
-        if (mat[i][j] === 0) numMarkup[i][j] = '';
+  return frames[path.length - 1];
+};
+
+export const calcVisibleAreaMat = (root: TNode, defaultBoardSize = 19) => {
+  const size = extractBoardSize(root, defaultBoardSize);
+  const visibleAreaMat = zeros([size, size]);
+  root.walk(node => {
+    for (const prop of node.model.setupProps) {
+      for (const value of prop.values) {
+        const x = SGF_LETTERS.indexOf(value[0]);
+        const y = SGF_LETTERS.indexOf(value[1]);
+        if (x >= 0 && y >= 0 && x < size && y < size) {
+          visibleAreaMat[x][y] = prop.token === 'AE' ? Ki.Empty : Ki.Black;
+        }
       }
+    }
+    for (const move of node.model.moveProps) {
+      const x = SGF_LETTERS.indexOf(move.value[0]);
+      const y = SGF_LETTERS.indexOf(move.value[1]);
+      if (x >= 0 && y >= 0 && x < size && y < size)
+        visibleAreaMat[x][y] = Ki.Black;
     }
   });
+  return visibleAreaMat;
+};
 
-  // Calculating the visible area
-  if (root) {
-    root.all((node: TNode) => {
-      const {moveProps, setupProps, rootProps} = node.model;
-      if (setupProps.length > 0) setupCount += 1;
-      setupProps.forEach((setup: any) => {
-        setup.values.forEach((value: any) => {
-          const i = SGF_LETTERS.indexOf(value[0]);
-          const j = SGF_LETTERS.indexOf(value[1]);
-          if (i >= 0 && j >= 0 && i < size && j < size) {
-            visibleAreaMat[i][j] = Ki.Black;
-            if (setup.token === 'AE') visibleAreaMat[i][j] = 0;
-          }
-        });
-      });
-
-      moveProps.forEach((m: MoveProp) => {
-        const i = SGF_LETTERS.indexOf(m.value[0]);
-        const j = SGF_LETTERS.indexOf(m.value[1]);
-        if (i >= 0 && j >= 0 && i < size && j < size) {
-          visibleAreaMat[i][j] = Ki.Black;
-        }
-      });
-
-      return true;
-    });
+/** Reconstruct the selected position without walking other variations. */
+export const calcPosition = (currentNode: TNode, defaultBoardSize = 19) => {
+  const path = currentNode.getPath();
+  const size = extractBoardSize(path[0], defaultBoardSize);
+  const position = readPosition(path, size);
+  const mat = cloneMatrix(position.mat);
+  const numMarkup = position.numbers.map(row => [...row]);
+  const markup = empty([size, size]);
+  for (const move of currentNode.model.moveProps) {
+    const x = SGF_LETTERS.indexOf(move.value[0]);
+    const y = SGF_LETTERS.indexOf(move.value[1]);
+    if (x >= 0 && y >= 0 && x < size && y < size) markup[x][y] = Markup.Current;
   }
 
   const markupProps = currentNode.model.markupProps;
@@ -1811,18 +1798,19 @@ export const calcMatAndMarkup = (currentNode: TNode, defaultBoardSize = 19) => {
     });
   });
 
-  // if (
-  //   li !== undefined &&
-  //   lj !== undefined &&
-  //   li >= 0 &&
-  //   lj >= 0 &&
-  //   !markup[li][lj]
-  // ) {
-  //   markup[li][lj] = Markup.Current;
-  // }
-
-  return {mat, visibleAreaMat, markup, numMarkup};
+  return {mat, markup, numMarkup};
 };
+
+export const calcMatAndMarkup = (
+  currentNode: TNode,
+  defaultBoardSize = 19,
+  includeVisibleArea = true,
+) => ({
+  ...calcPosition(currentNode, defaultBoardSize),
+  visibleAreaMat: includeVisibleArea
+    ? calcVisibleAreaMat(getRoot(currentNode), defaultBoardSize)
+    : [],
+});
 
 /**
  * Finds a property in the given node based on the provided token.
@@ -1953,7 +1941,7 @@ export const genMove = (
 };
 
 export const extractBoardSize = (node: TNode, defaultBoardSize = 19) => {
-  const root = node.getPath()[0];
+  const root = getRoot(node);
   const size = Math.min(
     parseInt(String(findProp(root, 'SZ')?.value || defaultBoardSize)),
     MAX_BOARD_SIZE

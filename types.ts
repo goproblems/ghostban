@@ -127,8 +127,13 @@ export type ThemeOptions = {
   default: ThemeConfig;
 };
 
+type BoardImages = {board?: string; blacks: string[]; whites: string[]};
+
 export type ThemeResources = {
-  [key in Theme]: {board?: string; blacks: string[]; whites: string[]};
+  [key in Theme]?: BoardImages & {
+    lowRes?: Partial<BoardImages>;
+    microRes?: Partial<BoardImages>;
+  };
 };
 
 export type ConsumedAnalysis = {

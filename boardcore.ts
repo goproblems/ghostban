@@ -15,65 +15,76 @@ export const sgfToPos = (str: string) => {
   return {x: -1, y: -1, ki: 0};
 };
 
-let liberties = 0;
-let recursionPath: string[] = [];
+const neighbors = [
+  [0, -1],
+  [0, 1],
+  [-1, 0],
+  [1, 0],
+];
 
-/**
- * Calculates the size of a matrix.
- * @param mat The matrix to calculate the size of.
- * @returns An array containing the number of rows and columns in the matrix.
- */
-const calcSize = (mat: number[][]) => {
-  const rowsSize = mat.length;
-  const columnsSize = mat.length > 0 ? mat[0].length : 0;
-  return [rowsSize, columnsSize];
-};
-
-/**
- * Calculates the liberty of a stone on the board.
- * @param mat - The board matrix.
- * @param x - The x-coordinate of the stone.
- * @param y - The y-coordinate of the stone.
- * @param ki - The value of the stone.
- */
-const calcLibertyCore = (mat: number[][], x: number, y: number, ki: number) => {
-  const size = calcSize(mat);
-  if (x >= 0 && x < size[1] && y >= 0 && y < size[0]) {
-    if (mat[x][y] === ki && !recursionPath.includes(`${x},${y}`)) {
-      recursionPath.push(`${x},${y}`);
-      calcLibertyCore(mat, x - 1, y, ki);
-      calcLibertyCore(mat, x + 1, y, ki);
-      calcLibertyCore(mat, x, y - 1, ki);
-      calcLibertyCore(mat, x, y + 1, ki);
-    } else if (mat[x][y] === 0) {
-      liberties += 1;
+// Point indexes use the board's column-major layout.
+const groupWithoutLiberties = (
+  mat: number[][],
+  x: number,
+  y: number,
+  color: number,
+  visited: Uint8Array,
+  stopAtLiberty = false,
+) => {
+  const height = mat[0].length;
+  const group = [x * height + y];
+  visited[group[0]] = 1;
+  let hasLiberty = false;
+  for (let index = 0; index < group.length; index++) {
+    const point = group[index];
+    const col = Math.floor(point / height);
+    const row = point % height;
+    for (const [dx, dy] of neighbors) {
+      const nx = col + dx;
+      const ny = row + dy;
+      const value = mat[nx]?.[ny];
+      if (value === 0) {
+        if (stopAtLiberty) return null;
+        hasLiberty = true;
+      } else if (value === color) {
+        const next = nx * height + ny;
+        if (!visited[next]) {
+          visited[next] = 1;
+          group.push(next);
+        }
+      }
     }
   }
+  return hasLiberty ? null : group;
 };
 
-const calcLiberty = (mat: number[][], x: number, y: number, ki: number) => {
-  const size = calcSize(mat);
-  liberties = 0;
-  recursionPath = [];
-
-  if (x < 0 || y < 0 || x > size[1] - 1 || y > size[0] - 1) {
-    return {
-      liberty: 4,
-      recursionPath: [],
-    };
+const captureAdjacent = (
+  mat: number[][],
+  x: number,
+  y: number,
+  color: number,
+) => {
+  const captured: number[] = [];
+  const height = mat[0]?.length ?? 0;
+  let visited: Uint8Array | undefined;
+  for (const [dx, dy] of neighbors) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (mat[nx]?.[ny] !== color) continue;
+    const point = nx * height + ny;
+    visited ??= new Uint8Array(mat.length * height);
+    if (visited[point]) continue;
+    const group = groupWithoutLiberties(mat, nx, ny, color, visited);
+    if (group) {
+      for (const index of group) captured.push(index);
+    }
   }
 
-  if (mat[x][y] === 0) {
-    return {
-      liberty: 4,
-      recursionPath: [],
-    };
+  // Test every neighboring group on the same position before removing stones.
+  for (const index of captured) {
+    mat[Math.floor(index / height)][index % height] = 0;
   }
-  calcLibertyCore(mat, x, y, ki);
-  return {
-    liberty: liberties,
-    recursionPath,
-  };
+  return captured;
 };
 
 export const execCapture = (
@@ -82,88 +93,18 @@ export const execCapture = (
   j: number,
   ki: number
 ) => {
-  const newArray = mat;
-  const {liberty: libertyUp, recursionPath: recursionPathUp} = calcLiberty(
-    mat,
-    i,
-    j - 1,
-    ki
-  );
-  const {liberty: libertyDown, recursionPath: recursionPathDown} = calcLiberty(
-    mat,
-    i,
-    j + 1,
-    ki
-  );
-  const {liberty: libertyLeft, recursionPath: recursionPathLeft} = calcLiberty(
-    mat,
-    i - 1,
-    j,
-    ki
-  );
-  const {liberty: libertyRight, recursionPath: recursionPathRight} =
-    calcLiberty(mat, i + 1, j, ki);
-  if (libertyUp === 0) {
-    recursionPathUp.forEach(item => {
-      const coord = item.split(',');
-      newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-    });
-  }
-  if (libertyDown === 0) {
-    recursionPathDown.forEach(item => {
-      const coord = item.split(',');
-      newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-    });
-  }
-  if (libertyLeft === 0) {
-    recursionPathLeft.forEach(item => {
-      const coord = item.split(',');
-      newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-    });
-  }
-  if (libertyRight === 0) {
-    recursionPathRight.forEach(item => {
-      const coord = item.split(',');
-      newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-    });
-  }
-  return newArray;
+  captureAdjacent(mat, i, j, ki);
+  return mat;
 };
 
-const canCapture = (mat: number[][], i: number, j: number, ki: number) => {
-  const {liberty: libertyUp, recursionPath: recursionPathUp} = calcLiberty(
-    mat,
-    i,
-    j - 1,
-    ki
-  );
-  const {liberty: libertyDown, recursionPath: recursionPathDown} = calcLiberty(
-    mat,
-    i,
-    j + 1,
-    ki
-  );
-  const {liberty: libertyLeft, recursionPath: recursionPathLeft} = calcLiberty(
-    mat,
-    i - 1,
-    j,
-    ki
-  );
-  const {liberty: libertyRight, recursionPath: recursionPathRight} =
-    calcLiberty(mat, i + 1, j, ki);
-  if (libertyUp === 0 && recursionPathUp.length > 0) {
-    return true;
-  }
-  if (libertyDown === 0 && recursionPathDown.length > 0) {
-    return true;
-  }
-  if (libertyLeft === 0 && recursionPathLeft.length > 0) {
-    return true;
-  }
-  if (libertyRight === 0 && recursionPathRight.length > 0) {
-    return true;
-  }
-  return false;
+export const placeStone = (
+  mat: number[][],
+  x: number,
+  y: number,
+  color: number,
+) => {
+  mat[x][y] = color;
+  return captureAdjacent(mat, x, y, -color);
 };
 
 /**
@@ -195,10 +136,31 @@ export const simulateMoveWithCapture = (
   ki: number
 ): number[][] => {
   const newMat = cloneMatrix(mat);
-  newMat[i][j] = ki;
+  placeStone(newMat, i, j, ki);
+  return newMat;
+};
 
-  // Execute captures
-  return execCapture(newMat, i, j, -ki);
+export const tryMove = (
+  mat: number[][],
+  i: number,
+  j: number,
+  ki: number,
+  previousBoardState?: number[][] | null,
+) => {
+  if (!ki || mat[i]?.[j] !== 0) return null;
+  const next = cloneMatrix(mat);
+  const captured = placeStone(next, i, j, ki);
+
+  if (previousBoardState && boardStatesEqual(next, previousBoardState))
+    return null;
+  if (
+    captured.length === 0 &&
+    !neighbors.some(([dx, dy]) => next[i + dx]?.[j + dy] === 0)
+  ) {
+    const visited = new Uint8Array(next.length * next[0].length);
+    if (groupWithoutLiberties(next, i, j, ki, visited, true)) return null;
+  }
+  return {mat: next, captured};
 };
 
 export const canMove = (
@@ -207,42 +169,7 @@ export const canMove = (
   j: number,
   ki: number,
   previousBoardState?: number[][] | null
-) => {
-  if (i < 0 || j < 0 || i >= mat.length || j >= (mat[0]?.length ?? 0)) {
-    return false;
-  }
-
-  if (mat[i][j] !== 0) {
-    return false;
-  }
-
-  // Simulate the board state after the move (including captures)
-  const boardStateAfterMove = simulateMoveWithCapture(mat, i, j, ki);
-
-  // Ko rule check: if the board state after move is identical to previous state, it violates ko rule
-  if (
-    previousBoardState &&
-    boardStatesEqual(boardStateAfterMove, previousBoardState)
-  ) {
-    return false;
-  }
-
-  // Check suicide rule: if after placing the stone it has no liberties and cannot capture opponent stones, it's illegal
-  const newArray = cloneMatrix(mat);
-  newArray[i][j] = ki;
-  const {liberty} = calcLiberty(newArray, i, j, ki);
-
-  if (canCapture(newArray, i, j, -ki)) {
-    return true; // Can capture opponent stones, legal move
-  }
-  if (canCapture(newArray, i, j, ki)) {
-    return false; // Own stones would be captured, illegal move
-  }
-  if (liberty === 0) {
-    return false; // No liberties and cannot capture, illegal move
-  }
-  return true;
-};
+) => tryMove(mat, i, j, ki, previousBoardState) !== null;
 
 export const showKi = (
   array: number[][],
@@ -262,9 +189,9 @@ export const showKi = (
       ki: number;
     } = sgfToPos(str);
     if (isCaptured) {
-      if (canMove(newMat, x, y, ki)) {
-        newMat[x][y] = ki;
-        newMat = execCapture(newMat, x, y, -ki);
+      const move = tryMove(newMat, x, y, ki);
+      if (move) {
+        newMat = move.mat;
         hasMoved = true;
       }
     } else {
