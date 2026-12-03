@@ -15,6 +15,12 @@ export declare class GhostBan {
     private cursor;
     private cursorValue;
     private touchMoving;
+    private pixelRatio;
+    private resizeObserver?;
+    private themeRequest?;
+    private scheduledFrame?;
+    private dirtyLayers;
+    private effects;
     private touchStartPoint;
     cursorPosition: [number, number];
     actualCursorPosition: [number, number];
@@ -56,9 +62,12 @@ export declare class GhostBan {
      */
     recordCurrentBoardState(): void;
     setBoardSize(size: number): void;
+    private getCanvases;
+    private onResize;
     resize(): void;
     private createCanvas;
     init(dom: HTMLElement): void;
+    destroy(): void;
     setOptions(options: GhostBanOptionsParams): void;
     setMat(mat: number[][]): void;
     setVisibleAreaMat(mat: number[][]): void;
@@ -66,21 +75,28 @@ export declare class GhostBan {
     setEffectMat(mat: string[][]): void;
     setMarkup(markup: string[][]): void;
     setCursor(cursor: Cursor, value?: string): void;
+    private invalidatePointer;
     setCursorWithRender: (domPoint: DOMPoint, offsetY?: number) => void;
     private onMouseMove;
     private calcTouchPoint;
     private onTouchStart;
     private onTouchMove;
     private onTouchEnd;
+    private removePointerListeners;
     renderInteractive(): void;
     setAnalysis(analysis: Analysis | null): void;
+    private loadThemeImages;
     setTheme(theme: Theme, options?: Partial<GhostBanOptionsParams>): void;
     calcCenter: () => Center;
     calcDynamicPadding(visibleAreaSize: number): void;
     zoomBoard(zoom?: boolean): void;
-    calcBoardVisibleArea(zoom?: boolean): void;
+    calcBoardVisibleArea(zoom?: boolean | undefined): void;
+    private applyTransform;
     resetTransform(): void;
+    private scheduleRender;
+    private drawFrame;
     render(): void;
+    renderChanges(): void;
     renderInOneCanvas(canvas?: HTMLCanvasElement | undefined): void;
     clearAllCanvas: () => void;
     clearBoard: () => void;
@@ -96,7 +112,7 @@ export declare class GhostBan {
     drawBan: (board?: HTMLCanvasElement | undefined) => void;
     drawBoardLine: (board?: HTMLCanvasElement | undefined) => void;
     drawStars: (board?: HTMLCanvasElement | undefined) => void;
-    drawCoordinate: () => void;
+    drawCoordinate: (board?: HTMLCanvasElement | undefined) => void;
     calcSpaceAndPadding: (canvas?: HTMLCanvasElement | undefined) => {
         space: number;
         scaledPadding: number;

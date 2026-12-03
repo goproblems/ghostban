@@ -5,8 +5,8 @@ export { isMoveNode, isSetupNode, calcHash, getNodeNumber, isRootNode };
 import { SetupProp, MoveProp, NodeAnnotationProp, GameInfoProp, MoveAnnotationProp, RootProp, MarkupProp } from './core/props';
 import { Analysis, Ki, MoveInfo, ProblemAnswerType as PAT, RootInfo, PathDetectionStrategy } from './types';
 import { Center } from './types';
-import { canMove, execCapture } from './boardcore';
-export { canMove, execCapture };
+import { canMove, execCapture, tryMove } from './boardcore';
+export { canMove, execCapture, tryMove };
 export declare const calcDoubtfulMovesThresholdRange: (threshold: number) => {
     evil: {
         winrateRange: number[];
@@ -194,15 +194,16 @@ export declare const detectST: (node: TNode) => {
     showChildrenMarkup: boolean;
     showSiblingsMarkup: boolean;
 };
-/**
- * Calculates the mat and markup arrays based on the currentNode and defaultBoardSize.
- * @param currentNode The current node in the tree.
- * @param defaultBoardSize The default size of the board (optional, default is 19).
- * @returns An object containing the mat/visibleAreaMat/markup/numMarkup arrays.
- */
-export declare const calcMatAndMarkup: (currentNode: TNode, defaultBoardSize?: number) => {
+export declare const calcVisibleAreaMat: (root: TNode, defaultBoardSize?: number) => number[][];
+/** Reconstruct the selected position without walking other variations. */
+export declare const calcPosition: (currentNode: TNode, defaultBoardSize?: number) => {
     mat: number[][];
+    markup: string[][];
+    numMarkup: string[][];
+};
+export declare const calcMatAndMarkup: (currentNode: TNode, defaultBoardSize?: number, includeVisibleArea?: boolean) => {
     visibleAreaMat: number[][];
+    mat: number[][];
     markup: string[][];
     numMarkup: string[][];
 };

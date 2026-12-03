@@ -1,6 +1,7 @@
 import { TNode } from './tree';
 import { MoveProp, SgfPropBase } from './props';
 export declare const calcHash: (node: TNode | null | undefined, moveProps?: MoveProp[]) => string;
+export declare const findPropertyEnd: (sgf: string, start: number) => number;
 export declare function isCharacterInNode(sgf: string, n: number, nodes?: string[]): boolean;
 type Range = [number, number];
 export declare function buildPropertyValueRanges(sgf: string, keys?: string[]): Range[];

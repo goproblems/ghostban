@@ -2,7 +2,7 @@
   /**
    * @license
    * author: BAI TIANLIANG
-   * ghostban.js v3.0.0-alpha.160
+   * ghostban.js v3.0.0-alpha.161
    * Released under the MIT license.
    */
 
@@ -106,10 +106,10 @@ var TNode = /** @class */ (function () {
         var path = [];
         var current = this;
         while (current) {
-            path.unshift(current);
+            path.push(current);
             current = current.parent;
         }
-        return path;
+        return path.reverse();
     };
     TNode.prototype.getIndex = function () {
         return this.isRoot() ? 0 : this.parent.children.indexOf(this);
@@ -138,27 +138,15 @@ var TNode = /** @class */ (function () {
         return this;
     };
     TNode.prototype.walk = function (fn) {
-        var walkRecursive = function (node) {
-            var e_1, _a;
+        var stack = [this];
+        while (stack.length > 0) {
+            var node = stack.pop();
             if (fn(node) === false)
-                return false;
-            try {
-                for (var _b = tslib.__values(node.children), _c = _b.next(); !_c.done; _c = _b.next()) {
-                    var child = _c.value;
-                    if (walkRecursive(child) === false)
-                        return false;
-                }
+                return;
+            for (var index = node.children.length - 1; index >= 0; index--) {
+                stack.push(node.children[index]);
             }
-            catch (e_1_1) { e_1 = { error: e_1_1 }; }
-            finally {
-                try {
-                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
-                }
-                finally { if (e_1) throw e_1.error; }
-            }
-            return true;
-        };
-        walkRecursive(this);
+        }
     };
     TNode.prototype.first = function (fn) {
         var result;
@@ -219,7 +207,7 @@ var TreeModel = /** @class */ (function () {
         };
     }
     TreeModel.prototype.parse = function (model) {
-        var e_2, _a;
+        var _this = this;
         if (typeof model !== 'object' || model === null) {
             throw new TypeError('Model must be of type object.');
         }
@@ -227,51 +215,39 @@ var TreeModel = /** @class */ (function () {
         var prop = this.config.childrenPropertyName;
         var children = model[prop];
         if (Array.isArray(children)) {
-            if (this.config.modelComparatorFn) {
-                model[prop] = mergeSort(this.config.modelComparatorFn, children);
-            }
-            try {
-                for (var _b = tslib.__values(model[prop]), _c = _b.next(); !_c.done; _c = _b.next()) {
-                    var childModel = _c.value;
-                    var childNode = this.parse(childModel);
-                    addChild(node, childNode);
-                }
-            }
-            catch (e_2_1) { e_2 = { error: e_2_1 }; }
-            finally {
-                try {
-                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
-                }
-                finally { if (e_2) throw e_2.error; }
-            }
+            var compare = this.config.modelComparatorFn;
+            var ordered = compare ? mergeSort(compare, children) : children;
+            model[prop] = ordered;
+            node.children = ordered.map(function (childModel) {
+                var child = _this.parse(childModel);
+                child.parent = node;
+                return child;
+            });
         }
         return node;
     };
     return TreeModel;
 }());
 
-var findLastPropIndex = function (props, target) {
-    for (var index = props.length - 1; index >= 0; index--) {
-        var prop = props[index];
-        if (prop.token === target.token && prop.value === target.value) {
-            return index;
-        }
-    }
-    return -1;
-};
 var calcHash = function (node, moveProps) {
     if (moveProps === void 0) { moveProps = []; }
     var fullname = 'n';
     if (moveProps.length > 0) {
         fullname += "".concat(moveProps[0].token).concat(moveProps[0].value);
     }
-    if (node) {
-        var path = node.getPath();
-        if (path.length > 0) {
-            fullname = path.map(function (n) { return n.model.id; }).join('=>') + "=>".concat(fullname);
-        }
+    // The parent ID already incorporates the path to that parent.
+    return node
+        ? SparkMD5.hash("".concat(node.model.id, "=>").concat(fullname)).slice(0, 16)
+        : SparkMD5.hash(fullname).slice(0, 6);
+};
+var findPropertyEnd = function (sgf, start) {
+    for (var index = start; index < sgf.length; index++) {
+        if (sgf[index] === '\\')
+            index++;
+        else if (sgf[index] === ']')
+            return index;
     }
-    return SparkMD5.hash(fullname).slice(0, 6);
+    return -1;
 };
 function isCharacterInNode(sgf, n, nodes) {
     if (nodes === void 0) { nodes = ['C', 'TM', 'GN', 'PC']; }
@@ -291,41 +267,13 @@ function buildPropertyValueRanges(sgf, keys) {
     var pattern = keys && keys.length > 0
         ? new RegExp("\\b(".concat(keys.join('|'), ")\\["), 'g')
         : /\b([A-Z]+)\[/g;
-    var match;
-    var _loop_1 = function () {
-        var propStart = match.index;
-        var valueStart = propStart + match[1].length + 1; // +1 for '['
-        // Check if this match is inside any existing range
-        var isInsideExistingRange = ranges.some(function (_a) {
-            var _b = tslib.__read(_a, 2), start = _b[0], end = _b[1];
-            return propStart >= start && propStart <= end;
-        });
-        if (isInsideExistingRange) {
-            return "continue";
-        }
-        // Find the first unescaped closing bracket
-        var i = valueStart;
-        var escaped = false;
-        while (i < sgf.length) {
-            var char = sgf[i];
-            if (escaped) {
-                escaped = false;
-            }
-            else if (char === '\\') {
-                escaped = true;
-            }
-            else if (char === ']') {
-                // Found unescaped closing bracket
-                break;
-            }
-            i++;
-        }
-        if (i < sgf.length) {
-            ranges.push([valueStart, i]);
-        }
-    };
-    while ((match = pattern.exec(sgf)) !== null) {
-        _loop_1();
+    while ((pattern.exec(sgf)) !== null) {
+        var start = pattern.lastIndex;
+        var end = findPropertyEnd(sgf, start);
+        if (end < 0)
+            break;
+        ranges.push([start, end]);
+        pattern.lastIndex = end + 1;
     }
     return ranges;
 }
@@ -349,9 +297,24 @@ function isInAnyRange(index, ranges) {
     return false;
 }
 var getDeduplicatedProps = function (targetProps) {
-    return targetProps.filter(function (prop, index) {
-        return index === findLastPropIndex(targetProps, prop);
-    });
+    var e_1, _a;
+    var unique = new Map();
+    try {
+        for (var targetProps_1 = tslib.__values(targetProps), targetProps_1_1 = targetProps_1.next(); !targetProps_1_1.done; targetProps_1_1 = targetProps_1.next()) {
+            var prop = targetProps_1_1.value;
+            var key = "".concat(prop.token, "\0").concat(prop.value);
+            unique.delete(key);
+            unique.set(key, prop);
+        }
+    }
+    catch (e_1_1) { e_1 = { error: e_1_1 }; }
+    finally {
+        try {
+            if (targetProps_1_1 && !targetProps_1_1.done && (_a = targetProps_1.return)) _a.call(targetProps_1);
+        }
+        finally { if (e_1) throw e_1.error; }
+    }
+    return tslib.__spreadArray([], tslib.__read(unique.values()), false);
 };
 var isMoveNode = function (n) {
     return n.model.moveProps.length > 0;
@@ -519,7 +482,7 @@ exports.PathDetectionStrategy = void 0;
     PathDetectionStrategy["Both"] = "both";
 })(exports.PathDetectionStrategy || (exports.PathDetectionStrategy = {}));
 
-var _a$1;
+var _a$2;
 var settings = { cdn: 'https://s.shaowq.com' };
 var BASE_THEME_CONFIG = {
     positiveNodeColor: '#4d7c0f',
@@ -628,17 +591,17 @@ var DEFAULT_OPTIONS = {
     zoom: false,
     showAnalysis: false,
 };
-var THEME_RESOURCES = (_a$1 = {},
-    _a$1[exports.Theme.BlackAndWhite] = {
+var THEME_RESOURCES = (_a$2 = {},
+    _a$2[exports.Theme.BlackAndWhite] = {
         blacks: [],
         whites: [],
     },
-    _a$1[exports.Theme.Subdued] = {
+    _a$2[exports.Theme.Subdued] = {
         board: "".concat(settings.cdn, "/assets/theme/subdued/board.png"),
         blacks: ["".concat(settings.cdn, "/assets/theme/subdued/black.png")],
         whites: ["".concat(settings.cdn, "/assets/theme/subdued/white.png")],
     },
-    _a$1[exports.Theme.ShellStone] = {
+    _a$2[exports.Theme.ShellStone] = {
         board: "".concat(settings.cdn, "/assets/theme/shell-stone/board.png"),
         blacks: ["".concat(settings.cdn, "/assets/theme/shell-stone/black.png")],
         whites: [
@@ -649,7 +612,7 @@ var THEME_RESOURCES = (_a$1 = {},
             "".concat(settings.cdn, "/assets/theme/shell-stone/white4.png"),
         ],
     },
-    _a$1[exports.Theme.SlateAndShell] = {
+    _a$2[exports.Theme.SlateAndShell] = {
         board: "".concat(settings.cdn, "/assets/theme/slate-and-shell/board.png"),
         blacks: [
             "".concat(settings.cdn, "/assets/theme/slate-and-shell/slate1.png"),
@@ -666,29 +629,29 @@ var THEME_RESOURCES = (_a$1 = {},
             "".concat(settings.cdn, "/assets/theme/slate-and-shell/shell5.png"),
         ],
     },
-    _a$1[exports.Theme.Walnut] = {
+    _a$2[exports.Theme.Walnut] = {
         board: "".concat(settings.cdn, "/assets/theme/walnut/board.jpg"),
         blacks: ["".concat(settings.cdn, "/assets/theme/walnut/black.png")],
         whites: ["".concat(settings.cdn, "/assets/theme/walnut/white.png")],
     },
-    _a$1[exports.Theme.Photorealistic] = {
+    _a$2[exports.Theme.Photorealistic] = {
         board: "".concat(settings.cdn, "/assets/theme/photorealistic/board.png"),
         blacks: ["".concat(settings.cdn, "/assets/theme/photorealistic/black.png")],
         whites: ["".concat(settings.cdn, "/assets/theme/photorealistic/white.png")],
     },
-    _a$1[exports.Theme.Flat] = {
+    _a$2[exports.Theme.Flat] = {
         blacks: [],
         whites: [],
     },
-    _a$1[exports.Theme.Warm] = {
+    _a$2[exports.Theme.Warm] = {
         blacks: [],
         whites: [],
     },
-    _a$1[exports.Theme.Dark] = {
+    _a$2[exports.Theme.Dark] = {
         blacks: [],
         whites: [],
     },
-    _a$1[exports.Theme.YunziMonkeyDark] = {
+    _a$2[exports.Theme.YunziMonkeyDark] = {
         board: "".concat(settings.cdn, "/assets/theme/ymd/yunzi-monkey-dark/YMD-Bo-V10_lessborder1920px.png"),
         blacks: [
             "".concat(settings.cdn, "/assets/theme/ymd/yunzi-monkey-dark/YMD-B-v14-338px.png"),
@@ -711,11 +674,11 @@ var THEME_RESOURCES = (_a$1 = {},
             whites: ["".concat(settings.cdn, "/assets/theme/ymd/YMD-W_197to59px.png")],
         },
     },
-    _a$1[exports.Theme.HighContrast] = {
+    _a$2[exports.Theme.HighContrast] = {
         blacks: [],
         whites: [],
     },
-    _a$1);
+    _a$2);
 var LIGHT_GREEN_RGB = 'rgba(136, 170, 60, 1)';
 var LIGHT_YELLOW_RGB = 'rgba(206, 210, 83, 1)';
 var YELLOW_RGB = 'rgba(242, 217, 60, 1)';
@@ -1271,112 +1234,120 @@ var MiscellaneousProp = /** @class */ (function (_super) {
 }(SgfPropBase));
 
 var cloneMatrix$1 = function (mat) { return mat.map(function (row) { return tslib.__spreadArray([], tslib.__read(row), false); }); };
-var liberties = 0;
-var recursionPath = [];
-/**
- * Calculates the size of a matrix.
- * @param mat The matrix to calculate the size of.
- * @returns An array containing the number of rows and columns in the matrix.
- */
-var calcSize = function (mat) {
-    var rowsSize = mat.length;
-    var columnsSize = mat.length > 0 ? mat[0].length : 0;
-    return [rowsSize, columnsSize];
-};
-/**
- * Calculates the liberty of a stone on the board.
- * @param mat - The board matrix.
- * @param x - The x-coordinate of the stone.
- * @param y - The y-coordinate of the stone.
- * @param ki - The value of the stone.
- */
-var calcLibertyCore = function (mat, x, y, ki) {
-    var size = calcSize(mat);
-    if (x >= 0 && x < size[1] && y >= 0 && y < size[0]) {
-        if (mat[x][y] === ki && !recursionPath.includes("".concat(x, ",").concat(y))) {
-            recursionPath.push("".concat(x, ",").concat(y));
-            calcLibertyCore(mat, x - 1, y, ki);
-            calcLibertyCore(mat, x + 1, y, ki);
-            calcLibertyCore(mat, x, y - 1, ki);
-            calcLibertyCore(mat, x, y + 1, ki);
+var neighbors = [
+    [0, -1],
+    [0, 1],
+    [-1, 0],
+    [1, 0],
+];
+// Point indexes use the board's column-major layout.
+var groupWithoutLiberties = function (mat, x, y, color, visited, stopAtLiberty) {
+    var e_1, _a;
+    var _b;
+    if (stopAtLiberty === void 0) { stopAtLiberty = false; }
+    var height = mat[0].length;
+    var group = [x * height + y];
+    visited[group[0]] = 1;
+    var hasLiberty = false;
+    for (var index = 0; index < group.length; index++) {
+        var point = group[index];
+        var col = Math.floor(point / height);
+        var row = point % height;
+        try {
+            for (var neighbors_1 = (e_1 = void 0, tslib.__values(neighbors)), neighbors_1_1 = neighbors_1.next(); !neighbors_1_1.done; neighbors_1_1 = neighbors_1.next()) {
+                var _c = tslib.__read(neighbors_1_1.value, 2), dx = _c[0], dy = _c[1];
+                var nx = col + dx;
+                var ny = row + dy;
+                var value = (_b = mat[nx]) === null || _b === void 0 ? void 0 : _b[ny];
+                if (value === 0) {
+                    if (stopAtLiberty)
+                        return null;
+                    hasLiberty = true;
+                }
+                else if (value === color) {
+                    var next = nx * height + ny;
+                    if (!visited[next]) {
+                        visited[next] = 1;
+                        group.push(next);
+                    }
+                }
+            }
         }
-        else if (mat[x][y] === 0) {
-            liberties += 1;
+        catch (e_1_1) { e_1 = { error: e_1_1 }; }
+        finally {
+            try {
+                if (neighbors_1_1 && !neighbors_1_1.done && (_a = neighbors_1.return)) _a.call(neighbors_1);
+            }
+            finally { if (e_1) throw e_1.error; }
         }
     }
+    return hasLiberty ? null : group;
 };
-var calcLiberty = function (mat, x, y, ki) {
-    var size = calcSize(mat);
-    liberties = 0;
-    recursionPath = [];
-    if (x < 0 || y < 0 || x > size[1] - 1 || y > size[0] - 1) {
-        return {
-            liberty: 4,
-            recursionPath: [],
-        };
+var captureAdjacent = function (mat, x, y, color) {
+    var e_2, _a, e_3, _b, e_4, _c;
+    var _d, _e, _f;
+    var captured = [];
+    var height = (_e = (_d = mat[0]) === null || _d === void 0 ? void 0 : _d.length) !== null && _e !== void 0 ? _e : 0;
+    var visited;
+    try {
+        for (var neighbors_2 = tslib.__values(neighbors), neighbors_2_1 = neighbors_2.next(); !neighbors_2_1.done; neighbors_2_1 = neighbors_2.next()) {
+            var _g = tslib.__read(neighbors_2_1.value, 2), dx = _g[0], dy = _g[1];
+            var nx = x + dx;
+            var ny = y + dy;
+            if (((_f = mat[nx]) === null || _f === void 0 ? void 0 : _f[ny]) !== color)
+                continue;
+            var point = nx * height + ny;
+            visited !== null && visited !== void 0 ? visited : (visited = new Uint8Array(mat.length * height));
+            if (visited[point])
+                continue;
+            var group = groupWithoutLiberties(mat, nx, ny, color, visited);
+            if (group) {
+                try {
+                    for (var group_1 = (e_3 = void 0, tslib.__values(group)), group_1_1 = group_1.next(); !group_1_1.done; group_1_1 = group_1.next()) {
+                        var index = group_1_1.value;
+                        captured.push(index);
+                    }
+                }
+                catch (e_3_1) { e_3 = { error: e_3_1 }; }
+                finally {
+                    try {
+                        if (group_1_1 && !group_1_1.done && (_b = group_1.return)) _b.call(group_1);
+                    }
+                    finally { if (e_3) throw e_3.error; }
+                }
+            }
+        }
     }
-    if (mat[x][y] === 0) {
-        return {
-            liberty: 4,
-            recursionPath: [],
-        };
+    catch (e_2_1) { e_2 = { error: e_2_1 }; }
+    finally {
+        try {
+            if (neighbors_2_1 && !neighbors_2_1.done && (_a = neighbors_2.return)) _a.call(neighbors_2);
+        }
+        finally { if (e_2) throw e_2.error; }
     }
-    calcLibertyCore(mat, x, y, ki);
-    return {
-        liberty: liberties,
-        recursionPath: recursionPath,
-    };
+    try {
+        // Test every neighboring group on the same position before removing stones.
+        for (var captured_1 = tslib.__values(captured), captured_1_1 = captured_1.next(); !captured_1_1.done; captured_1_1 = captured_1.next()) {
+            var index = captured_1_1.value;
+            mat[Math.floor(index / height)][index % height] = 0;
+        }
+    }
+    catch (e_4_1) { e_4 = { error: e_4_1 }; }
+    finally {
+        try {
+            if (captured_1_1 && !captured_1_1.done && (_c = captured_1.return)) _c.call(captured_1);
+        }
+        finally { if (e_4) throw e_4.error; }
+    }
+    return captured;
 };
 var execCapture = function (mat, i, j, ki) {
-    var newArray = mat;
-    var _a = calcLiberty(mat, i, j - 1, ki), libertyUp = _a.liberty, recursionPathUp = _a.recursionPath;
-    var _b = calcLiberty(mat, i, j + 1, ki), libertyDown = _b.liberty, recursionPathDown = _b.recursionPath;
-    var _c = calcLiberty(mat, i - 1, j, ki), libertyLeft = _c.liberty, recursionPathLeft = _c.recursionPath;
-    var _d = calcLiberty(mat, i + 1, j, ki), libertyRight = _d.liberty, recursionPathRight = _d.recursionPath;
-    if (libertyUp === 0) {
-        recursionPathUp.forEach(function (item) {
-            var coord = item.split(',');
-            newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-        });
-    }
-    if (libertyDown === 0) {
-        recursionPathDown.forEach(function (item) {
-            var coord = item.split(',');
-            newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-        });
-    }
-    if (libertyLeft === 0) {
-        recursionPathLeft.forEach(function (item) {
-            var coord = item.split(',');
-            newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-        });
-    }
-    if (libertyRight === 0) {
-        recursionPathRight.forEach(function (item) {
-            var coord = item.split(',');
-            newArray[parseInt(coord[0])][parseInt(coord[1])] = 0;
-        });
-    }
-    return newArray;
+    captureAdjacent(mat, i, j, ki);
+    return mat;
 };
-var canCapture = function (mat, i, j, ki) {
-    var _a = calcLiberty(mat, i, j - 1, ki), libertyUp = _a.liberty, recursionPathUp = _a.recursionPath;
-    var _b = calcLiberty(mat, i, j + 1, ki), libertyDown = _b.liberty, recursionPathDown = _b.recursionPath;
-    var _c = calcLiberty(mat, i - 1, j, ki), libertyLeft = _c.liberty, recursionPathLeft = _c.recursionPath;
-    var _d = calcLiberty(mat, i + 1, j, ki), libertyRight = _d.liberty, recursionPathRight = _d.recursionPath;
-    if (libertyUp === 0 && recursionPathUp.length > 0) {
-        return true;
-    }
-    if (libertyDown === 0 && recursionPathDown.length > 0) {
-        return true;
-    }
-    if (libertyLeft === 0 && recursionPathLeft.length > 0) {
-        return true;
-    }
-    if (libertyRight === 0 && recursionPathRight.length > 0) {
-        return true;
-    }
-    return false;
+var placeStone = function (mat, x, y, color) {
+    mat[x][y] = color;
+    return captureAdjacent(mat, x, y, -color);
 };
 /**
  * Compare if two board states are completely identical
@@ -1394,46 +1365,186 @@ var boardStatesEqual = function (board1, board2) {
     }
     return true;
 };
-/**
- * Simulate the board state after making a move at specified position (including captures)
- */
-var simulateMoveWithCapture = function (mat, i, j, ki) {
-    var newMat = cloneMatrix$1(mat);
-    newMat[i][j] = ki;
-    // Execute captures
-    return execCapture(newMat, i, j, -ki);
+var tryMove = function (mat, i, j, ki, previousBoardState) {
+    var _a;
+    if (!ki || ((_a = mat[i]) === null || _a === void 0 ? void 0 : _a[j]) !== 0)
+        return null;
+    var next = cloneMatrix$1(mat);
+    var captured = placeStone(next, i, j, ki);
+    if (previousBoardState && boardStatesEqual(next, previousBoardState))
+        return null;
+    if (captured.length === 0 &&
+        !neighbors.some(function (_a) {
+            var _b;
+            var _c = tslib.__read(_a, 2), dx = _c[0], dy = _c[1];
+            return ((_b = next[i + dx]) === null || _b === void 0 ? void 0 : _b[j + dy]) === 0;
+        })) {
+        var visited = new Uint8Array(next.length * next[0].length);
+        if (groupWithoutLiberties(next, i, j, ki, visited, true))
+            return null;
+    }
+    return { mat: next, captured: captured };
 };
-var canMove = function (mat, i, j, ki, previousBoardState) {
-    var _a, _b;
-    if (i < 0 || j < 0 || i >= mat.length || j >= ((_b = (_a = mat[0]) === null || _a === void 0 ? void 0 : _a.length) !== null && _b !== void 0 ? _b : 0)) {
-        return false;
-    }
-    if (mat[i][j] !== 0) {
-        return false;
-    }
-    // Simulate the board state after the move (including captures)
-    var boardStateAfterMove = simulateMoveWithCapture(mat, i, j, ki);
-    // Ko rule check: if the board state after move is identical to previous state, it violates ko rule
-    if (previousBoardState &&
-        boardStatesEqual(boardStateAfterMove, previousBoardState)) {
-        return false;
-    }
-    // Check suicide rule: if after placing the stone it has no liberties and cannot capture opponent stones, it's illegal
-    var newArray = cloneMatrix$1(mat);
-    newArray[i][j] = ki;
-    var liberty = calcLiberty(newArray, i, j, ki).liberty;
-    if (canCapture(newArray, i, j, -ki)) {
-        return true; // Can capture opponent stones, legal move
-    }
-    if (canCapture(newArray, i, j, ki)) {
-        return false; // Own stones would be captured, illegal move
-    }
-    if (liberty === 0) {
-        return false; // No liberties and cannot capture, illegal move
-    }
-    return true;
-};
+var canMove = function (mat, i, j, ki, previousBoardState) { return tryMove(mat, i, j, ki, previousBoardState) !== null; };
 
+var e_1, _a$1, e_2, _b, e_3, _c, e_4, _d, e_5, _e, e_6, _f, e_7, _g, e_8, _h;
+var propertyReaders = new Map();
+var _loop_1 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.moveProps.push(new MoveProp(token, values[0]));
+    });
+};
+try {
+    for (var MOVE_PROP_LIST_1 = tslib.__values(MOVE_PROP_LIST), MOVE_PROP_LIST_1_1 = MOVE_PROP_LIST_1.next(); !MOVE_PROP_LIST_1_1.done; MOVE_PROP_LIST_1_1 = MOVE_PROP_LIST_1.next()) {
+        var token = MOVE_PROP_LIST_1_1.value;
+        _loop_1(token);
+    }
+}
+catch (e_1_1) { e_1 = { error: e_1_1 }; }
+finally {
+    try {
+        if (MOVE_PROP_LIST_1_1 && !MOVE_PROP_LIST_1_1.done && (_a$1 = MOVE_PROP_LIST_1.return)) _a$1.call(MOVE_PROP_LIST_1);
+    }
+    finally { if (e_1) throw e_1.error; }
+}
+var _loop_2 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.setupProps.push(new SetupProp(token, values.map(function (value) { return value.trim(); })));
+    });
+};
+try {
+    for (var SETUP_PROP_LIST_1 = tslib.__values(SETUP_PROP_LIST), SETUP_PROP_LIST_1_1 = SETUP_PROP_LIST_1.next(); !SETUP_PROP_LIST_1_1.done; SETUP_PROP_LIST_1_1 = SETUP_PROP_LIST_1.next()) {
+        var token = SETUP_PROP_LIST_1_1.value;
+        _loop_2(token);
+    }
+}
+catch (e_2_1) { e_2 = { error: e_2_1 }; }
+finally {
+    try {
+        if (SETUP_PROP_LIST_1_1 && !SETUP_PROP_LIST_1_1.done && (_b = SETUP_PROP_LIST_1.return)) _b.call(SETUP_PROP_LIST_1);
+    }
+    finally { if (e_2) throw e_2.error; }
+}
+var _loop_3 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.rootProps.push(new RootProp(token, values[0]));
+    });
+};
+try {
+    for (var ROOT_PROP_LIST_1 = tslib.__values(ROOT_PROP_LIST), ROOT_PROP_LIST_1_1 = ROOT_PROP_LIST_1.next(); !ROOT_PROP_LIST_1_1.done; ROOT_PROP_LIST_1_1 = ROOT_PROP_LIST_1.next()) {
+        var token = ROOT_PROP_LIST_1_1.value;
+        _loop_3(token);
+    }
+}
+catch (e_3_1) { e_3 = { error: e_3_1 }; }
+finally {
+    try {
+        if (ROOT_PROP_LIST_1_1 && !ROOT_PROP_LIST_1_1.done && (_c = ROOT_PROP_LIST_1.return)) _c.call(ROOT_PROP_LIST_1);
+    }
+    finally { if (e_3) throw e_3.error; }
+}
+var _loop_4 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.markupProps.push(new MarkupProp(token, values));
+    });
+};
+try {
+    for (var MARKUP_PROP_LIST_1 = tslib.__values(MARKUP_PROP_LIST), MARKUP_PROP_LIST_1_1 = MARKUP_PROP_LIST_1.next(); !MARKUP_PROP_LIST_1_1.done; MARKUP_PROP_LIST_1_1 = MARKUP_PROP_LIST_1.next()) {
+        var token = MARKUP_PROP_LIST_1_1.value;
+        _loop_4(token);
+    }
+}
+catch (e_4_1) { e_4 = { error: e_4_1 }; }
+finally {
+    try {
+        if (MARKUP_PROP_LIST_1_1 && !MARKUP_PROP_LIST_1_1.done && (_d = MARKUP_PROP_LIST_1.return)) _d.call(MARKUP_PROP_LIST_1);
+    }
+    finally { if (e_4) throw e_4.error; }
+}
+var _loop_5 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.gameInfoProps.push(new GameInfoProp(token, values[0]));
+    });
+};
+try {
+    for (var GAME_INFO_PROP_LIST_1 = tslib.__values(GAME_INFO_PROP_LIST), GAME_INFO_PROP_LIST_1_1 = GAME_INFO_PROP_LIST_1.next(); !GAME_INFO_PROP_LIST_1_1.done; GAME_INFO_PROP_LIST_1_1 = GAME_INFO_PROP_LIST_1.next()) {
+        var token = GAME_INFO_PROP_LIST_1_1.value;
+        _loop_5(token);
+    }
+}
+catch (e_5_1) { e_5 = { error: e_5_1 }; }
+finally {
+    try {
+        if (GAME_INFO_PROP_LIST_1_1 && !GAME_INFO_PROP_LIST_1_1.done && (_e = GAME_INFO_PROP_LIST_1.return)) _e.call(GAME_INFO_PROP_LIST_1);
+    }
+    finally { if (e_5) throw e_5.error; }
+}
+var _loop_6 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.nodeAnnotationProps.push(new NodeAnnotationProp(token, values[0]));
+    });
+};
+try {
+    for (var NODE_ANNOTATION_PROP_LIST_1 = tslib.__values(NODE_ANNOTATION_PROP_LIST), NODE_ANNOTATION_PROP_LIST_1_1 = NODE_ANNOTATION_PROP_LIST_1.next(); !NODE_ANNOTATION_PROP_LIST_1_1.done; NODE_ANNOTATION_PROP_LIST_1_1 = NODE_ANNOTATION_PROP_LIST_1.next()) {
+        var token = NODE_ANNOTATION_PROP_LIST_1_1.value;
+        _loop_6(token);
+    }
+}
+catch (e_6_1) { e_6 = { error: e_6_1 }; }
+finally {
+    try {
+        if (NODE_ANNOTATION_PROP_LIST_1_1 && !NODE_ANNOTATION_PROP_LIST_1_1.done && (_f = NODE_ANNOTATION_PROP_LIST_1.return)) _f.call(NODE_ANNOTATION_PROP_LIST_1);
+    }
+    finally { if (e_6) throw e_6.error; }
+}
+var _loop_7 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.moveAnnotationProps.push(new MoveAnnotationProp(token, values[0]));
+    });
+};
+try {
+    for (var MOVE_ANNOTATION_PROP_LIST_1 = tslib.__values(MOVE_ANNOTATION_PROP_LIST), MOVE_ANNOTATION_PROP_LIST_1_1 = MOVE_ANNOTATION_PROP_LIST_1.next(); !MOVE_ANNOTATION_PROP_LIST_1_1.done; MOVE_ANNOTATION_PROP_LIST_1_1 = MOVE_ANNOTATION_PROP_LIST_1.next()) {
+        var token = MOVE_ANNOTATION_PROP_LIST_1_1.value;
+        _loop_7(token);
+    }
+}
+catch (e_7_1) { e_7 = { error: e_7_1 }; }
+finally {
+    try {
+        if (MOVE_ANNOTATION_PROP_LIST_1_1 && !MOVE_ANNOTATION_PROP_LIST_1_1.done && (_g = MOVE_ANNOTATION_PROP_LIST_1.return)) _g.call(MOVE_ANNOTATION_PROP_LIST_1);
+    }
+    finally { if (e_7) throw e_7.error; }
+}
+var _loop_8 = function (token) {
+    propertyReaders.set(token, function (model, values) {
+        return model.customProps.push(new CustomProp(token, values[0]));
+    });
+};
+try {
+    for (var CUSTOM_PROP_LIST_1 = tslib.__values(CUSTOM_PROP_LIST), CUSTOM_PROP_LIST_1_1 = CUSTOM_PROP_LIST_1.next(); !CUSTOM_PROP_LIST_1_1.done; CUSTOM_PROP_LIST_1_1 = CUSTOM_PROP_LIST_1.next()) {
+        var token = CUSTOM_PROP_LIST_1_1.value;
+        _loop_8(token);
+    }
+}
+catch (e_8_1) { e_8 = { error: e_8_1 }; }
+finally {
+    try {
+        if (CUSTOM_PROP_LIST_1_1 && !CUSTOM_PROP_LIST_1_1.done && (_h = CUSTOM_PROP_LIST_1.return)) _h.call(CUSTOM_PROP_LIST_1);
+    }
+    finally { if (e_8) throw e_8.error; }
+}
+var isIdentifierChar = function (code) {
+    return (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        (code >= 48 && code <= 57) ||
+        code === 95;
+};
+var skipWhitespace = function (sgf, start) {
+    var index = start;
+    while (index < sgf.length && /\s/.test(sgf[index]))
+        index++;
+    return index;
+};
 /**
  * Represents an SGF (Smart Game Format) file.
  */
@@ -1515,167 +1626,119 @@ var Sgf = /** @class */ (function () {
      * @param sgf - The SGF string to parse.
      */
     Sgf.prototype.parse = function (sgf) {
-        var e_1, _a;
         var _this = this;
         if (!sgf)
             return;
-        // First, get all property value ranges from the original string
-        // Use all known SGF property keys from the constants
-        var allPropertyKeys = tslib.__spreadArray(tslib.__spreadArray(tslib.__spreadArray(tslib.__spreadArray(tslib.__spreadArray(tslib.__spreadArray(tslib.__spreadArray(tslib.__spreadArray([], tslib.__read(ROOT_PROP_LIST), false), tslib.__read(MOVE_PROP_LIST), false), tslib.__read(SETUP_PROP_LIST), false), tslib.__read(MARKUP_PROP_LIST), false), tslib.__read(NODE_ANNOTATION_PROP_LIST), false), tslib.__read(MOVE_ANNOTATION_PROP_LIST), false), tslib.__read(GAME_INFO_PROP_LIST), false), tslib.__read(CUSTOM_PROP_LIST), false);
-        var propertyValueRanges = buildPropertyValueRanges(sgf, allPropertyKeys).sort(function (a, b) { return a[0] - b[0]; });
-        // Remove spaces only outside property value ranges
-        var processedSgf = '';
-        var lastIndex = 0;
-        try {
-            for (var propertyValueRanges_1 = tslib.__values(propertyValueRanges), propertyValueRanges_1_1 = propertyValueRanges_1.next(); !propertyValueRanges_1_1.done; propertyValueRanges_1_1 = propertyValueRanges_1.next()) {
-                var _b = tslib.__read(propertyValueRanges_1_1.value, 2), start = _b[0], end = _b[1];
-                // Process text before this property value (remove spaces)
-                var beforeProp = sgf.slice(lastIndex, start);
-                processedSgf += beforeProp.replace(/\s+/gm, '');
-                // Keep property value as-is (preserve spaces)
-                var propValue = sgf.slice(start, end);
-                processedSgf += propValue;
-                lastIndex = end;
-            }
-        }
-        catch (e_1_1) { e_1 = { error: e_1_1 }; }
-        finally {
-            try {
-                if (propertyValueRanges_1_1 && !propertyValueRanges_1_1.done && (_a = propertyValueRanges_1.return)) _a.call(propertyValueRanges_1);
-            }
-            finally { if (e_1) throw e_1.error; }
-        }
-        // Process remaining text after last property value (remove spaces)
-        var remaining = sgf.slice(lastIndex);
-        processedSgf += remaining.replace(/\s+/gm, '');
-        // Now use the processed SGF for parsing
-        sgf = processedSgf;
-        var nodeStart = 0;
+        this.root = this.currentNode = this.parentNode = null;
+        this.nodeMap.clear();
+        this.pathMap.clear();
         var counter = 0;
+        var properties = [];
         var stack = [];
-        var inNodeRanges = buildPropertyValueRanges(sgf).sort(function (a, b) { return a[0] - b[0]; });
-        var _loop_1 = function (i) {
-            var c = sgf[i];
-            var insideProp = isInAnyRange(i, inNodeRanges);
-            if (this_1.NODE_DELIMITERS.includes(c) && !insideProp) {
-                var content = sgf.slice(nodeStart, i);
-                if (content !== '') {
-                    var moveProps_1 = [];
-                    var setupProps_1 = [];
-                    var rootProps_1 = [];
-                    var markupProps_1 = [];
-                    var gameInfoProps_1 = [];
-                    var nodeAnnotationProps_1 = [];
-                    var moveAnnotationProps_1 = [];
-                    var customProps_1 = [];
-                    var matches = tslib.__spreadArray([], tslib.__read(content.matchAll(
-                    // RegExp(/([A-Z]+\[[a-z\[\]]*\]+)/, 'g')
-                    // RegExp(/([A-Z]+\[.*?\]+)/, 'g')
-                    // RegExp(/[A-Z]+(\[.*?\]){1,}/, 'g')
-                    // RegExp(/[A-Z]+(\[[\s\S]*?\]){1,}/, 'g'),
-                    // Simplified regex to handle escaped brackets properly
-                    // [^\]\\]|\\.  matches: any char except ] and \, OR any escaped char (\.)
-                    RegExp(/\w+(?:\[(?:[^\]\\]|\\.)*\])+/g))), false);
-                    matches.forEach(function (m) {
-                        var tokenMatch = m[0].match(/([A-Z]+)\[/);
-                        if (tokenMatch) {
-                            var token = tokenMatch[1];
-                            if (MOVE_PROP_LIST.includes(token)) {
-                                moveProps_1.push(MoveProp.from(m[0]));
-                            }
-                            if (SETUP_PROP_LIST.includes(token)) {
-                                setupProps_1.push(SetupProp.from(m[0]));
-                            }
-                            if (ROOT_PROP_LIST.includes(token)) {
-                                rootProps_1.push(RootProp.from(m[0]));
-                            }
-                            if (MARKUP_PROP_LIST.includes(token)) {
-                                markupProps_1.push(MarkupProp.from(m[0]));
-                            }
-                            if (GAME_INFO_PROP_LIST.includes(token)) {
-                                gameInfoProps_1.push(GameInfoProp.from(m[0]));
-                            }
-                            if (NODE_ANNOTATION_PROP_LIST.includes(token)) {
-                                nodeAnnotationProps_1.push(NodeAnnotationProp.from(m[0]));
-                            }
-                            if (MOVE_ANNOTATION_PROP_LIST.includes(token)) {
-                                moveAnnotationProps_1.push(MoveAnnotationProp.from(m[0]));
-                            }
-                            if (CUSTOM_PROP_LIST.includes(token)) {
-                                customProps_1.push(CustomProp.from(m[0]));
-                            }
-                            else if (_this.parseOptions.allowCustomProps &&
-                                !MOVE_PROP_LIST.includes(token) &&
-                                !SETUP_PROP_LIST.includes(token) &&
-                                !ROOT_PROP_LIST.includes(token) &&
-                                !MARKUP_PROP_LIST.includes(token) &&
-                                !GAME_INFO_PROP_LIST.includes(token) &&
-                                !NODE_ANNOTATION_PROP_LIST.includes(token) &&
-                                !MOVE_ANNOTATION_PROP_LIST.includes(token)) {
-                                customProps_1.push(CustomProp.from(m[0]));
-                            }
-                        }
-                    });
-                    if (matches.length > 0) {
-                        var hash = calcHash(this_1.currentNode, moveProps_1);
-                        var node = this_1.tree.parse({
-                            id: hash,
-                            name: hash,
-                            index: counter,
-                            number: 0,
-                            moveProps: moveProps_1,
-                            setupProps: setupProps_1,
-                            rootProps: rootProps_1,
-                            markupProps: markupProps_1,
-                            gameInfoProps: gameInfoProps_1,
-                            nodeAnnotationProps: nodeAnnotationProps_1,
-                            moveAnnotationProps: moveAnnotationProps_1,
-                            customProps: customProps_1,
-                        });
-                        if (this_1.currentNode) {
-                            this_1.currentNode.addChild(node);
-                            node.model.number = getNodeNumber(node);
-                        }
-                        else {
-                            this_1.root = node;
-                            this_1.parentNode = node;
-                        }
-                        this_1.currentNode = node;
-                        if (this_1.parseOptions.enableNodeMap) {
-                            this_1.nodeMap.set(node.model.id, node);
-                        }
-                        if (this_1.parseOptions.enablePathMap) {
-                            if (node.parent) {
-                                var parentPath = this_1.pathMap.get(node.parent.model.id);
-                                if (parentPath) {
-                                    this_1.pathMap.set(node.model.id, tslib.__spreadArray(tslib.__spreadArray([], tslib.__read(parentPath), false), [node], false));
-                                }
-                            }
-                            else {
-                                this_1.pathMap.set(node.model.id, [node]);
-                            }
-                        }
-                        counter += 1;
+        var idOccurrences = new Map();
+        var appendNode = function () {
+            var e_9, _a;
+            var _b;
+            if (properties.length === 0)
+                return;
+            var parent = _this.currentNode;
+            var model = {
+                id: '',
+                name: '',
+                index: counter++,
+                number: 0,
+                moveProps: [],
+                setupProps: [],
+                rootProps: [],
+                markupProps: [],
+                gameInfoProps: [],
+                nodeAnnotationProps: [],
+                moveAnnotationProps: [],
+                customProps: [],
+            };
+            try {
+                for (var properties_1 = tslib.__values(properties), properties_1_1 = properties_1.next(); !properties_1_1.done; properties_1_1 = properties_1.next()) {
+                    var _c = tslib.__read(properties_1_1.value, 2), token = _c[0], values = _c[1];
+                    var read = propertyReaders.get(token);
+                    if (read)
+                        read(model, values);
+                    else if (_this.parseOptions.allowCustomProps && /^[A-Z]+$/.test(token)) {
+                        model.customProps.push(new CustomProp(token, values[0]));
                     }
                 }
             }
-            if (c === '(' && this_1.currentNode && !insideProp) {
-                stack.push(this_1.currentNode);
-            }
-            if (c === ')' && !insideProp && stack.length > 0) {
-                var node = stack.pop();
-                if (node) {
-                    this_1.currentNode = node;
+            catch (e_9_1) { e_9 = { error: e_9_1 }; }
+            finally {
+                try {
+                    if (properties_1_1 && !properties_1_1.done && (_a = properties_1.return)) _a.call(properties_1);
                 }
+                finally { if (e_9) throw e_9.error; }
             }
-            if (this_1.NODE_DELIMITERS.includes(c) && !insideProp) {
-                nodeStart = i;
+            properties = [];
+            var hash = calcHash(parent, model.moveProps);
+            var occurrences = ((_b = idOccurrences.get(hash)) !== null && _b !== void 0 ? _b : 0) + 1;
+            idOccurrences.set(hash, occurrences);
+            model.id = model.name =
+                occurrences === 1 ? hash : hash + '-' + occurrences;
+            var node = _this.tree.parse(model);
+            if (parent) {
+                parent.addChild(node);
+                var rootMove = Number(parent.isRoot() && parent.model.moveProps.length > 0);
+                model.number =
+                    parent.model.number + rootMove + Number(model.moveProps.length > 0);
+            }
+            else {
+                _this.root = _this.parentNode = node;
+            }
+            _this.currentNode = node;
+            if (_this.parseOptions.enableNodeMap)
+                _this.nodeMap.set(model.id, node);
+            if (_this.parseOptions.enablePathMap) {
+                var path = parent ? _this.pathMap.get(parent.model.id) : undefined;
+                _this.pathMap.set(model.id, path ? tslib.__spreadArray(tslib.__spreadArray([], tslib.__read(path), false), [node], false) : [node]);
             }
         };
-        var this_1 = this;
-        for (var i = 0; i < sgf.length; i++) {
-            _loop_1(i);
+        for (var index = 0; index < sgf.length;) {
+            var char = sgf[index];
+            if (char === ';' || char === '(' || char === ')') {
+                appendNode();
+                if (char === '(' && this.currentNode)
+                    stack.push(this.currentNode);
+                if (char === ')' && stack.length > 0)
+                    this.currentNode = stack.pop();
+                index++;
+                continue;
+            }
+            if (!isIdentifierChar(sgf.charCodeAt(index))) {
+                // Skip an unattached value when reading old, imperfect SGF.
+                if (char === '[') {
+                    var end = findPropertyEnd(sgf, index + 1);
+                    index = end < 0 ? sgf.length : end + 1;
+                }
+                else {
+                    index++;
+                }
+                continue;
+            }
+            var start = index;
+            while (isIdentifierChar(sgf.charCodeAt(index)))
+                index++;
+            var token = sgf.slice(start, index);
+            index = skipWhitespace(sgf, index);
+            var values = [];
+            while (sgf[index] === '[') {
+                var end = findPropertyEnd(sgf, index + 1);
+                if (end < 0) {
+                    index = sgf.length;
+                    break;
+                }
+                values.push(sgf.slice(index + 1, end));
+                index = skipWhitespace(sgf, end + 1);
+            }
+            if (values.length > 0)
+                properties.push([token, values]);
         }
+        appendNode();
     };
     /**
      * Converts a node to a string representation.
@@ -2289,7 +2352,7 @@ var initialRootNode = function (rootProps) {
         moveAnnotationProps: [],
         customProps: [],
     });
-    var hash = calcHash(root);
+    var hash = calcHash(root).slice(0, 6);
     root.model.id = hash;
     return root;
 };
@@ -2305,10 +2368,15 @@ var buildMoveNode = function (move, parentNode, props) {
     var tree = new TreeModel();
     var moveProp = MoveProp.from(move);
     var hash = calcHash(parentNode, [moveProp]);
+    var id = hash;
+    var occurrence = 2;
+    while (parentNode === null || parentNode === void 0 ? void 0 : parentNode.children.some(function (child) { return child.model.id === id; })) {
+        id = hash + '-' + occurrence++;
+    }
     var number = 1;
     if (parentNode)
         number = getNodeNumber(parentNode) + 1;
-    var nodeData = initNodeData(hash, number);
+    var nodeData = initNodeData(id, number);
     nodeData.moveProps = [moveProp];
     var node = tree.parse(tslib.__assign(tslib.__assign({}, nodeData), props));
     return node;
@@ -2709,8 +2777,8 @@ function move(mat, i, j, ki) {
     if (i < 0 || j < 0)
         return mat;
     var newMat = cloneMatrix(mat);
-    newMat[i][j] = ki;
-    return execCapture(newMat, i, j, -ki);
+    placeStone(newMat, i, j, ki);
+    return newMat;
 }
 var a1MoveToPoint = function (move, boardSize) {
     var normalizedMove = move.trim().toUpperCase();
@@ -2734,7 +2802,7 @@ function showA1Moves(mat, moves, isCaptured, firstMoveColor) {
     var lastMove = null;
     var stonesByPoint = new Map();
     moves.forEach(function (move, index) {
-        var _a;
+        var e_3, _a;
         var point = a1MoveToPoint(move, boardSize);
         var ki = index % 2 === 0 ? firstMoveColor : -firstMoveColor;
         if (point === null) {
@@ -2744,26 +2812,32 @@ function showA1Moves(mat, moves, isCaptured, firstMoveColor) {
             }
             return;
         }
-        if (isCaptured && !canMove(newMat, point.x, point.y, ki)) {
-            return;
-        }
         if (isCaptured) {
-            newMat[point.x][point.y] = ki;
-            newMat = execCapture(newMat, point.x, point.y, -ki);
+            var next = tryMove(newMat, point.x, point.y, ki);
+            if (!next)
+                return;
+            newMat = next.mat;
+            try {
+                for (var _b = tslib.__values(next.captured), _c = _b.next(); !_c.done; _c = _b.next()) {
+                    var index_1 = _c.value;
+                    stonesByPoint.delete(index_1);
+                }
+            }
+            catch (e_3_1) { e_3 = { error: e_3_1 }; }
+            finally {
+                try {
+                    if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+                }
+                finally { if (e_3) throw e_3.error; }
+            }
         }
         else {
             newMat[point.x][point.y] = ki;
         }
         hasMoved = true;
         var stone = tslib.__assign(tslib.__assign({}, point), { ki: ki, index: index + 1 });
-        stonesByPoint.set("".concat(point.x, ",").concat(point.y), stone);
-        Array.from(stonesByPoint.entries()).forEach(function (_a) {
-            var _b = tslib.__read(_a, 2), key = _b[0], currentStone = _b[1];
-            if (newMat[currentStone.x][currentStone.y] !== currentStone.ki) {
-                stonesByPoint.delete(key);
-            }
-        });
-        lastMove = (_a = stonesByPoint.get("".concat(point.x, ",").concat(point.y))) !== null && _a !== void 0 ? _a : null;
+        stonesByPoint.set(point.x * boardSize + point.y, stone);
+        lastMove = stone;
     });
     return {
         arrangement: newMat,
@@ -2779,9 +2853,9 @@ function showKi(mat, steps, isCaptured) {
     steps.forEach(function (str) {
         var _a = sgfToPos(str), x = _a.x, y = _a.y, ki = _a.ki;
         if (isCaptured) {
-            if (canMove(newMat, x, y, ki)) {
-                newMat[x][y] = ki;
-                newMat = execCapture(newMat, x, y, -ki);
+            var next = tryMove(newMat, x, y, ki);
+            if (next) {
+                newMat = next.mat;
                 hasMoved = true;
             }
         }
@@ -2795,31 +2869,20 @@ function showKi(mat, steps, isCaptured) {
         hasMoved: hasMoved,
     };
 }
-// TODO:
+var getOrAddMoveNode = function (parent, i, j, color) {
+    var value = SGF_LETTERS[i] + SGF_LETTERS[j];
+    var token = color === exports.Ki.Black ? 'B' : 'W';
+    var child = parent.children.find(function (node) {
+        var move = node.model.moveProps[0];
+        return (move === null || move === void 0 ? void 0 : move.token) === token && move.value === value;
+    });
+    return (child !== null && child !== void 0 ? child : parent.addChild(buildMoveNode(token + '[' + value + ']', parent)));
+};
 var handleMove = function (mat, i, j, turn, currentNode, onAfterMove) {
     if (turn === exports.Ki.Empty)
         return;
-    if (canMove(mat, i, j, turn)) {
-        // dispatch(uiSlice.actions.setTurn(-turn));
-        var value = SGF_LETTERS[i] + SGF_LETTERS[j];
-        var token = turn === exports.Ki.Black ? 'B' : 'W';
-        var hash_1 = calcHash(currentNode, [MoveProp.from("".concat(token, "[").concat(value, "]"))]);
-        var filtered = currentNode.children.filter(function (n) { return n.model.id === hash_1; });
-        var node = void 0;
-        if (filtered.length > 0) {
-            node = filtered[0];
-        }
-        else {
-            node = buildMoveNode("".concat(token, "[").concat(value, "]"), currentNode);
-            currentNode.addChild(node);
-        }
-        if (onAfterMove)
-            onAfterMove(node, true);
-    }
-    else {
-        if (onAfterMove)
-            onAfterMove(currentNode, false);
-    }
+    var allowed = canMove(mat, i, j, turn);
+    onAfterMove === null || onAfterMove === void 0 ? void 0 : onAfterMove(allowed ? getOrAddMoveNode(currentNode, i, j, turn) : currentNode, allowed);
 };
 /**
  * Clear stone from the currentNode
@@ -2893,23 +2956,11 @@ var addMoveToCurrentNode = function (currentNode, mat, i, j, ki, parentMat) {
     var previousBoardState = parentMat !== undefined
         ? parentMat
         : currentNode.parent
-            ? calcMatAndMarkup(currentNode.parent).mat
+            ? calcPosition(currentNode.parent).mat
             : null;
-    var node;
     if (canMove(mat, i, j, ki, previousBoardState)) {
-        var value = SGF_LETTERS[i] + SGF_LETTERS[j];
-        var token = ki === exports.Ki.Black ? 'B' : 'W';
-        var hash_2 = calcHash(currentNode, [MoveProp.from("".concat(token, "[").concat(value, "]"))]);
-        var filtered = currentNode.children.filter(function (n) { return n.model.id === hash_2; });
-        if (filtered.length > 0) {
-            node = filtered[0];
-        }
-        else {
-            node = buildMoveNode("".concat(token, "[").concat(value, "]"), currentNode);
-            currentNode.addChild(node);
-        }
+        return getOrAddMoveNode(currentNode, i, j, ki);
     }
-    return node;
 };
 var calcPreventMoveMatForDisplayOnly = function (node, defaultBoardSize) {
     if (defaultBoardSize === void 0) { defaultBoardSize = 19; }
@@ -2977,8 +3028,7 @@ var calcVariationsMarkup = function (node, policy, activeIndex, defaultBoardSize
     if (policy === void 0) { policy = 'append'; }
     if (activeIndex === void 0) { activeIndex = 0; }
     if (defaultBoardSize === void 0) { defaultBoardSize = 19; }
-    var res = calcMatAndMarkup(node);
-    var mat = res.mat, markup = res.markup;
+    var _a = calcPosition(node), mat = _a.mat, markup = _a.markup;
     var size = extractBoardSize(node, defaultBoardSize);
     if (node.hasChildren()) {
         node.children.forEach(function (n) {
@@ -3052,120 +3102,213 @@ var detectST = function (node) {
     }
     return { showVariationsMarkup: showVariationsMarkup, showChildrenMarkup: showChildrenMarkup, showSiblingsMarkup: showSiblingsMarkup };
 };
-/**
- * Calculates the mat and markup arrays based on the currentNode and defaultBoardSize.
- * @param currentNode The current node in the tree.
- * @param defaultBoardSize The default size of the board (optional, default is 19).
- * @returns An object containing the mat/visibleAreaMat/markup/numMarkup arrays.
- */
-var calcMatAndMarkup = function (currentNode, defaultBoardSize) {
-    if (defaultBoardSize === void 0) { defaultBoardSize = 19; }
-    var path = currentNode.getPath();
+var positionPaths = new WeakMap();
+var readPosition = function (path, size) {
+    var e_4, _a, e_5, _b, e_6, _c, e_7, _d, e_8, _e;
+    var _f;
     var root = path[0];
-    var li, lj;
-    var setupCount = 0;
-    var size = extractBoardSize(currentNode, defaultBoardSize);
-    var mat = zeros([size, size]);
-    var visibleAreaMat = zeros([size, size]);
-    var markup = empty([size, size]);
-    var numMarkup = empty([size, size]);
-    path.forEach(function (node, index) {
-        var _a = node.model, moveProps = _a.moveProps, setupProps = _a.setupProps; _a.rootProps;
-        if (setupProps.length > 0)
-            setupCount += 1;
-        moveProps.forEach(function (m) {
-            var i = SGF_LETTERS.indexOf(m.value[0]);
-            var j = SGF_LETTERS.indexOf(m.value[1]);
-            if (i < 0 || j < 0)
-                return;
-            if (i < size && j < size) {
-                li = i;
-                lj = j;
-                mat = move(mat, i, j, m.token === 'B' ? exports.Ki.Black : exports.Ki.White);
-                if (li !== undefined && lj !== undefined && li >= 0 && lj >= 0) {
-                    numMarkup[li][lj] = (node.model.number || index - setupCount).toString();
+    var cache = positionPaths.get(root);
+    if (!cache || cache.size !== size) {
+        cache = { size: size, frames: [] };
+        positionPaths.set(root, cache);
+    }
+    var frames = cache.frames;
+    for (var index = 0; index < path.length; index++) {
+        var node = path[index];
+        var _g = node.model, moveProps = _g.moveProps, setupProps = _g.setupProps, number = _g.number;
+        var firstChild = path.length === 1 && root.children[0];
+        var setup = !setupProps.length &&
+            firstChild &&
+            isSetupNode(firstChild) &&
+            !isMoveNode(firstChild)
+            ? firstChild.model.setupProps
+            : setupProps;
+        // The editor can mutate properties in place. Validate the shared prefix
+        // before using any snapshots from it.
+        var key = number +
+            ':' +
+            setupProps.length +
+            ':' +
+            moveProps.map(function (prop) { return prop.toString(); }).join('') +
+            ':' +
+            setup.map(function (prop) { return prop.toString(); }).join('');
+        var cached = frames[index];
+        if ((cached === null || cached === void 0 ? void 0 : cached.node) === node && cached.key === key)
+            continue;
+        frames.length = index;
+        var parent_1 = frames[index - 1];
+        var mat = parent_1 ? cloneMatrix(parent_1.mat) : zeros([size, size]);
+        var numbers = parent_1
+            ? parent_1.numbers.map(function (row) { return tslib.__spreadArray([], tslib.__read(row), false); })
+            : empty([size, size]);
+        var setupCount = ((_f = parent_1 === null || parent_1 === void 0 ? void 0 : parent_1.setupCount) !== null && _f !== void 0 ? _f : 0) + Number(setupProps.length > 0);
+        var removed = [];
+        try {
+            for (var moveProps_1 = (e_4 = void 0, tslib.__values(moveProps)), moveProps_1_1 = moveProps_1.next(); !moveProps_1_1.done; moveProps_1_1 = moveProps_1.next()) {
+                var move_1 = moveProps_1_1.value;
+                var x = SGF_LETTERS.indexOf(move_1.value[0]);
+                var y = SGF_LETTERS.indexOf(move_1.value[1]);
+                if (x < 0 || y < 0 || x >= size || y >= size)
+                    continue;
+                var captured = placeStone(mat, x, y, move_1.token === 'B' ? exports.Ki.Black : exports.Ki.White);
+                numbers[x][y] = String(number || index - setupCount);
+                try {
+                    for (var captured_1 = (e_5 = void 0, tslib.__values(captured)), captured_1_1 = captured_1.next(); !captured_1_1.done; captured_1_1 = captured_1.next()) {
+                        var point = captured_1_1.value;
+                        removed.push(point);
+                    }
                 }
-                if (index === path.length - 1) {
-                    markup[li][lj] = exports.Markup.Current;
+                catch (e_5_1) { e_5 = { error: e_5_1 }; }
+                finally {
+                    try {
+                        if (captured_1_1 && !captured_1_1.done && (_b = captured_1.return)) _b.call(captured_1);
+                    }
+                    finally { if (e_5) throw e_5.error; }
                 }
-            }
-        });
-        // Setup props should override move props
-        setupProps.forEach(function (setup) {
-            setup.values.forEach(function (value) {
-                var i = SGF_LETTERS.indexOf(value[0]);
-                var j = SGF_LETTERS.indexOf(value[1]);
-                if (i < 0 || j < 0)
-                    return;
-                if (i < size && j < size) {
-                    li = i;
-                    lj = j;
-                    mat[i][j] = setup.token === 'AB' ? 1 : -1;
-                    if (setup.token === 'AE')
-                        mat[i][j] = 0;
-                }
-            });
-        });
-        // If the root node does not include any setup properties
-        // check whether its first child is a setup node (i.e., a non-move node)
-        // and apply its setup properties instead
-        if (setupProps.length === 0 && currentNode.isRoot()) {
-            var firstChildNode = currentNode.children[0];
-            if (firstChildNode &&
-                isSetupNode(firstChildNode) &&
-                !isMoveNode(firstChildNode)) {
-                var setupProps_1 = firstChildNode.model.setupProps;
-                setupProps_1.forEach(function (setup) {
-                    setup.values.forEach(function (value) {
-                        var i = SGF_LETTERS.indexOf(value[0]);
-                        var j = SGF_LETTERS.indexOf(value[1]);
-                        if (i < 0 || j < 0)
-                            return;
-                        if (i < size && j < size) {
-                            li = i;
-                            lj = j;
-                            mat[i][j] = setup.token === 'AB' ? 1 : -1;
-                            if (setup.token === 'AE')
-                                mat[i][j] = 0;
-                        }
-                    });
-                });
             }
         }
-        // Clear number when stones are captured
-        for (var i = 0; i < size; i++) {
-            for (var j = 0; j < size; j++) {
-                if (mat[i][j] === 0)
-                    numMarkup[i][j] = '';
+        catch (e_4_1) { e_4 = { error: e_4_1 }; }
+        finally {
+            try {
+                if (moveProps_1_1 && !moveProps_1_1.done && (_a = moveProps_1.return)) _a.call(moveProps_1);
             }
+            finally { if (e_4) throw e_4.error; }
+        }
+        try {
+            for (var setup_1 = (e_6 = void 0, tslib.__values(setup)), setup_1_1 = setup_1.next(); !setup_1_1.done; setup_1_1 = setup_1.next()) {
+                var prop = setup_1_1.value;
+                try {
+                    for (var _h = (e_7 = void 0, tslib.__values(prop.values)), _j = _h.next(); !_j.done; _j = _h.next()) {
+                        var value = _j.value;
+                        var x = SGF_LETTERS.indexOf(value[0]);
+                        var y = SGF_LETTERS.indexOf(value[1]);
+                        if (x < 0 || y < 0 || x >= size || y >= size)
+                            continue;
+                        mat[x][y] =
+                            prop.token === 'AB'
+                                ? exports.Ki.Black
+                                : prop.token === 'AE'
+                                    ? exports.Ki.Empty
+                                    : exports.Ki.White;
+                        if (prop.token === 'AE')
+                            removed.push(x * size + y);
+                    }
+                }
+                catch (e_7_1) { e_7 = { error: e_7_1 }; }
+                finally {
+                    try {
+                        if (_j && !_j.done && (_d = _h.return)) _d.call(_h);
+                    }
+                    finally { if (e_7) throw e_7.error; }
+                }
+            }
+        }
+        catch (e_6_1) { e_6 = { error: e_6_1 }; }
+        finally {
+            try {
+                if (setup_1_1 && !setup_1_1.done && (_c = setup_1.return)) _c.call(setup_1);
+            }
+            finally { if (e_6) throw e_6.error; }
+        }
+        try {
+            for (var removed_1 = (e_8 = void 0, tslib.__values(removed)), removed_1_1 = removed_1.next(); !removed_1_1.done; removed_1_1 = removed_1.next()) {
+                var point = removed_1_1.value;
+                var x = Math.floor(point / size);
+                var y = point % size;
+                if (mat[x][y] === exports.Ki.Empty)
+                    numbers[x][y] = '';
+            }
+        }
+        catch (e_8_1) { e_8 = { error: e_8_1 }; }
+        finally {
+            try {
+                if (removed_1_1 && !removed_1_1.done && (_e = removed_1.return)) _e.call(removed_1);
+            }
+            finally { if (e_8) throw e_8.error; }
+        }
+        frames.push({ node: node, key: key, mat: mat, numbers: numbers, setupCount: setupCount });
+    }
+    return frames[path.length - 1];
+};
+var calcVisibleAreaMat = function (root, defaultBoardSize) {
+    if (defaultBoardSize === void 0) { defaultBoardSize = 19; }
+    var size = extractBoardSize(root, defaultBoardSize);
+    var visibleAreaMat = zeros([size, size]);
+    root.walk(function (node) {
+        var e_9, _a, e_10, _b, e_11, _c;
+        try {
+            for (var _d = tslib.__values(node.model.setupProps), _e = _d.next(); !_e.done; _e = _d.next()) {
+                var prop = _e.value;
+                try {
+                    for (var _f = (e_10 = void 0, tslib.__values(prop.values)), _g = _f.next(); !_g.done; _g = _f.next()) {
+                        var value = _g.value;
+                        var x = SGF_LETTERS.indexOf(value[0]);
+                        var y = SGF_LETTERS.indexOf(value[1]);
+                        if (x >= 0 && y >= 0 && x < size && y < size) {
+                            visibleAreaMat[x][y] = prop.token === 'AE' ? exports.Ki.Empty : exports.Ki.Black;
+                        }
+                    }
+                }
+                catch (e_10_1) { e_10 = { error: e_10_1 }; }
+                finally {
+                    try {
+                        if (_g && !_g.done && (_b = _f.return)) _b.call(_f);
+                    }
+                    finally { if (e_10) throw e_10.error; }
+                }
+            }
+        }
+        catch (e_9_1) { e_9 = { error: e_9_1 }; }
+        finally {
+            try {
+                if (_e && !_e.done && (_a = _d.return)) _a.call(_d);
+            }
+            finally { if (e_9) throw e_9.error; }
+        }
+        try {
+            for (var _h = tslib.__values(node.model.moveProps), _j = _h.next(); !_j.done; _j = _h.next()) {
+                var move_2 = _j.value;
+                var x = SGF_LETTERS.indexOf(move_2.value[0]);
+                var y = SGF_LETTERS.indexOf(move_2.value[1]);
+                if (x >= 0 && y >= 0 && x < size && y < size)
+                    visibleAreaMat[x][y] = exports.Ki.Black;
+            }
+        }
+        catch (e_11_1) { e_11 = { error: e_11_1 }; }
+        finally {
+            try {
+                if (_j && !_j.done && (_c = _h.return)) _c.call(_h);
+            }
+            finally { if (e_11) throw e_11.error; }
         }
     });
-    // Calculating the visible area
-    if (root) {
-        root.all(function (node) {
-            var _a = node.model, moveProps = _a.moveProps, setupProps = _a.setupProps; _a.rootProps;
-            if (setupProps.length > 0)
-                setupCount += 1;
-            setupProps.forEach(function (setup) {
-                setup.values.forEach(function (value) {
-                    var i = SGF_LETTERS.indexOf(value[0]);
-                    var j = SGF_LETTERS.indexOf(value[1]);
-                    if (i >= 0 && j >= 0 && i < size && j < size) {
-                        visibleAreaMat[i][j] = exports.Ki.Black;
-                        if (setup.token === 'AE')
-                            visibleAreaMat[i][j] = 0;
-                    }
-                });
-            });
-            moveProps.forEach(function (m) {
-                var i = SGF_LETTERS.indexOf(m.value[0]);
-                var j = SGF_LETTERS.indexOf(m.value[1]);
-                if (i >= 0 && j >= 0 && i < size && j < size) {
-                    visibleAreaMat[i][j] = exports.Ki.Black;
-                }
-            });
-            return true;
-        });
+    return visibleAreaMat;
+};
+/** Reconstruct the selected position without walking other variations. */
+var calcPosition = function (currentNode, defaultBoardSize) {
+    var e_12, _a;
+    if (defaultBoardSize === void 0) { defaultBoardSize = 19; }
+    var path = currentNode.getPath();
+    var size = extractBoardSize(path[0], defaultBoardSize);
+    var position = readPosition(path, size);
+    var mat = cloneMatrix(position.mat);
+    var numMarkup = position.numbers.map(function (row) { return tslib.__spreadArray([], tslib.__read(row), false); });
+    var markup = empty([size, size]);
+    try {
+        for (var _b = tslib.__values(currentNode.model.moveProps), _c = _b.next(); !_c.done; _c = _b.next()) {
+            var move_3 = _c.value;
+            var x = SGF_LETTERS.indexOf(move_3.value[0]);
+            var y = SGF_LETTERS.indexOf(move_3.value[1]);
+            if (x >= 0 && y >= 0 && x < size && y < size)
+                markup[x][y] = exports.Markup.Current;
+        }
+    }
+    catch (e_12_1) { e_12 = { error: e_12_1 }; }
+    finally {
+        try {
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+        }
+        finally { if (e_12) throw e_12.error; }
     }
     var markupProps = currentNode.model.markupProps;
     markupProps.forEach(function (m) {
@@ -3199,16 +3342,14 @@ var calcMatAndMarkup = function (currentNode, defaultBoardSize) {
             }
         });
     });
-    // if (
-    //   li !== undefined &&
-    //   lj !== undefined &&
-    //   li >= 0 &&
-    //   lj >= 0 &&
-    //   !markup[li][lj]
-    // ) {
-    //   markup[li][lj] = Markup.Current;
-    // }
-    return { mat: mat, visibleAreaMat: visibleAreaMat, markup: markup, numMarkup: numMarkup };
+    return { mat: mat, markup: markup, numMarkup: numMarkup };
+};
+var calcMatAndMarkup = function (currentNode, defaultBoardSize, includeVisibleArea) {
+    if (defaultBoardSize === void 0) { defaultBoardSize = 19; }
+    if (includeVisibleArea === void 0) { includeVisibleArea = true; }
+    return (tslib.__assign(tslib.__assign({}, calcPosition(currentNode, defaultBoardSize)), { visibleAreaMat: includeVisibleArea
+            ? calcVisibleAreaMat(getRoot(currentNode), defaultBoardSize)
+            : [] }));
 };
 /**
  * Finds a property in the given node based on the provided token.
@@ -3326,7 +3467,7 @@ var genMove = function (node, onRight, onWrong, onVariant, onOffPath) {
 var extractBoardSize = function (node, defaultBoardSize) {
     var _a;
     if (defaultBoardSize === void 0) { defaultBoardSize = 19; }
-    var root = node.getPath()[0];
+    var root = getRoot(node);
     var size = Math.min(parseInt(String(((_a = findProp(root, 'SZ')) === null || _a === void 0 ? void 0 : _a.value) || defaultBoardSize)), MAX_BOARD_SIZE);
     return size;
 };
@@ -3441,10 +3582,6 @@ var ImageStone = /** @class */ (function (_super) {
         _this.blacks = blacks;
         _this.whites = whites;
         _this.themeContext = themeContext;
-        // Create FlatStone as fallback option
-        if (themeContext) {
-            _this.fallbackStone = new FlatStone(ctx, x, y, ki, themeContext);
-        }
         return _this;
     }
     ImageStone.prototype.draw = function () {
@@ -3463,19 +3600,10 @@ var ImageStone = /** @class */ (function (_super) {
             // Image loaded, render with image
             ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
         }
-        else {
-            // Image not loaded or load failed, use FlatStone as fallback
-            if (this.fallbackStone) {
-                this.fallbackStone.setSize(size);
-                this.fallbackStone.draw();
-            }
-        }
-    };
-    ImageStone.prototype.setSize = function (size) {
-        _super.prototype.setSize.call(this, size);
-        // Synchronously update fallbackStone size
-        if (this.fallbackStone) {
-            this.fallbackStone.setSize(size);
+        else if (this.themeContext) {
+            var stone = new FlatStone(ctx, x, y, ki, this.themeContext);
+            stone.setSize(size);
+            stone.draw();
         }
     };
     return ImageStone;
@@ -4096,7 +4224,7 @@ var BanEffect = /** @class */ (function (_super) {
             var clearSize = size + 2 * clearPadding;
             ctx.clearRect(left - clearPadding, top - clearPadding, clearSize, clearSize);
             if (remaining <= 0)
-                return;
+                return false;
             var scale = size / BAN_ICON_VIEWBOX_SIZE;
             ctx.save();
             ctx.globalAlpha = Math.min(1, elapsed / FADE_IN_DURATION, remaining / FADE_OUT_DURATION);
@@ -4105,7 +4233,7 @@ var BanEffect = /** @class */ (function (_super) {
             ctx.fillStyle = '#000';
             ctx.fill(_this.path);
             ctx.restore();
-            requestAnimationFrame(_this.play);
+            return true;
         };
         return _this;
     }
@@ -4119,118 +4247,43 @@ var getThemeResources = function (theme, themeResources, boardSize) {
     var resources = themeResources[theme];
     if (!resources)
         return null;
-    // If board size < 256 and microRes exists, use microRes resources
-    if (boardSize < 256 && resources.microRes) {
-        return {
-            board: resources.microRes.board || resources.board,
-            blacks: ((_a = resources.microRes.blacks) === null || _a === void 0 ? void 0 : _a.length) > 0
-                ? resources.microRes.blacks
-                : resources.blacks,
-            whites: ((_b = resources.microRes.whites) === null || _b === void 0 ? void 0 : _b.length) > 0
-                ? resources.microRes.whites
-                : resources.whites,
-        };
-    }
-    // If board size < 512 and lowRes exists, use lowRes resources
-    if (boardSize < 512 && resources.lowRes) {
-        return {
-            board: resources.lowRes.board || resources.board,
-            blacks: ((_c = resources.lowRes.blacks) === null || _c === void 0 ? void 0 : _c.length) > 0
-                ? resources.lowRes.blacks
-                : resources.blacks,
-            whites: ((_d = resources.lowRes.whites) === null || _d === void 0 ? void 0 : _d.length) > 0
-                ? resources.lowRes.whites
-                : resources.whites,
-        };
-    }
-    // Otherwise use regular resources
+    var scaled = (_a = (boardSize < 256 ? resources.microRes : undefined)) !== null && _a !== void 0 ? _a : (boardSize < 512 ? resources.lowRes : undefined);
     return {
-        board: resources.board,
-        blacks: resources.blacks,
-        whites: resources.whites,
+        board: (_b = scaled === null || scaled === void 0 ? void 0 : scaled.board) !== null && _b !== void 0 ? _b : resources.board,
+        blacks: ((_c = scaled === null || scaled === void 0 ? void 0 : scaled.blacks) === null || _c === void 0 ? void 0 : _c.length) ? scaled.blacks : resources.blacks,
+        whites: ((_d = scaled === null || scaled === void 0 ? void 0 : scaled.whites) === null || _d === void 0 ? void 0 : _d.length) ? scaled.whites : resources.whites,
     };
-};
-// Get all theme resources for preloading (all resolutions)
-var getAllThemeResources = function (theme, themeResources) {
-    var resources = themeResources[theme];
-    if (!resources)
-        return [];
-    var allImages = [];
-    // Add regular resolution resources
-    if (resources.board)
-        allImages.push(resources.board);
-    if (resources.blacks)
-        allImages.push.apply(allImages, tslib.__spreadArray([], tslib.__read(resources.blacks), false));
-    if (resources.whites)
-        allImages.push.apply(allImages, tslib.__spreadArray([], tslib.__read(resources.whites), false));
-    // Add lowRes resources if they exist
-    if (resources.lowRes) {
-        if (resources.lowRes.board)
-            allImages.push(resources.lowRes.board);
-        if (resources.lowRes.blacks)
-            allImages.push.apply(allImages, tslib.__spreadArray([], tslib.__read(resources.lowRes.blacks), false));
-        if (resources.lowRes.whites)
-            allImages.push.apply(allImages, tslib.__spreadArray([], tslib.__read(resources.lowRes.whites), false));
-    }
-    // Add microRes resources if they exist
-    if (resources.microRes) {
-        if (resources.microRes.board)
-            allImages.push(resources.microRes.board);
-        if (resources.microRes.blacks)
-            allImages.push.apply(allImages, tslib.__spreadArray([], tslib.__read(resources.microRes.blacks), false));
-        if (resources.microRes.whites)
-            allImages.push.apply(allImages, tslib.__spreadArray([], tslib.__read(resources.microRes.whites), false));
-    }
-    // Remove duplicates
-    return Array.from(new Set(allImages));
 };
 var images = {};
-// Helper function to set high-quality image smoothing for canvas context
-var setImageSmoothingQuality = function (ctx) {
-    if (ctx) {
-        ctx.imageSmoothingEnabled = true;
-        ctx.imageSmoothingQuality = 'high';
-    }
+var imageLoads = new Map();
+var loadImage = function (url) {
+    var existing = imageLoads.get(url);
+    if (existing)
+        return existing;
+    var load = new Promise(function (resolve) {
+        var image = new Image();
+        var finish = function () {
+            image.onload = image.onerror = null;
+            imageLoads.delete(url);
+            resolve();
+        };
+        image.onload = function () {
+            images[url] = image;
+            finish();
+        };
+        image.onerror = finish;
+        image.src = url;
+    });
+    imageLoads.set(url, load);
+    return load;
 };
-function isMobileDevice() {
+var setImageSmoothingQuality = function (ctx) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+};
+var isMobileDevice = function () {
     return /Mobi|Android|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-}
-function preload(urls, done, onImageLoaded) {
-    var loaded = 0;
-    var imageLoaded = function () {
-        loaded++;
-        if (loaded === urls.length) {
-            done();
-        }
-    };
-    var _loop_1 = function (i) {
-        if (!images[urls[i]]) {
-            images[urls[i]] = new Image();
-            images[urls[i]].src = urls[i];
-            images[urls[i]].onload = function () {
-                imageLoaded();
-                // Callback when single image load completes
-                if (onImageLoaded) {
-                    onImageLoaded(urls[i]);
-                }
-            };
-            images[urls[i]].onerror = function () {
-                imageLoaded();
-            };
-        }
-        else if (images[urls[i]].complete) {
-            // Image already loaded
-            imageLoaded();
-        }
-    };
-    for (var i = 0; i < urls.length; i++) {
-        _loop_1(i);
-    }
-}
-var dpr = 1.0;
-if (typeof window !== 'undefined') {
-    dpr = window.devicePixelRatio || 1.0;
-}
+};
 var DEFAULT_THEME_OPTIONS = (_a = {
         default: BASE_THEME_CONFIG
     },
@@ -4305,44 +4358,44 @@ var GhostBan = /** @class */ (function () {
         this.cursor = exports.Cursor.None;
         this.cursorValue = '';
         this.touchMoving = false;
+        this.pixelRatio = 1;
+        this.dirtyLayers = 255 /* Layer.All */;
+        this.effects = [];
         this.touchStartPoint = new DOMPoint();
         this.cursorPoint = new DOMPoint();
         this.actualCursorPoint = new DOMPoint();
         this.previousBoardState = null;
         this.nodeMarkupStyles = {};
         this.customMarkupRenderers = {};
+        this.onResize = function () { return _this.resize(); };
         this.setCursorWithRender = function (domPoint, offsetY) {
-            var _a, _b;
+            var _a;
             if (offsetY === void 0) { offsetY = 0; }
             var padding = _this.options.padding;
             var space = _this.calcSpaceAndPadding().space;
-            var point = _this.transMat.inverse().transformPoint(domPoint);
-            var idx = Math.round((point.x - padding + space / 2) / space);
-            var idy = Math.round((point.y - padding + space / 2) / space) + offsetY;
-            var xx = idx * space;
-            var yy = idy * space;
-            var pointOnCanvas = new DOMPoint(xx, yy);
-            var p = _this.transMat.transformPoint(pointOnCanvas);
-            _this.actualCursorPoint = p;
-            _this.actualCursorPosition = [idx - 1, idy - 1];
-            if (((_b = (_a = _this.preventMoveMat) === null || _a === void 0 ? void 0 : _a[idx - 1]) === null || _b === void 0 ? void 0 : _b[idy - 1]) === 1) {
-                _this.cursorPosition = [-1, -1];
-                _this.cursorPoint = new DOMPoint();
-                _this.drawCursor();
+            if (space <= 0)
                 return;
+            var point = _this.transMat.inverse().transformPoint(domPoint);
+            var i = Math.round((point.x - padding + space / 2) / space) - 1;
+            var j = Math.round((point.y - padding + space / 2) / space) + offsetY - 1;
+            var p = _this.transMat.transformPoint(new DOMPoint((i + 1) * space, (j + 1) * space));
+            _this.actualCursorPoint = p;
+            _this.actualCursorPosition = [i, j];
+            var blocked = ((_a = _this.preventMoveMat[i]) === null || _a === void 0 ? void 0 : _a[j]) === 1;
+            var x = blocked ? -1 : i;
+            var y = blocked ? -1 : j;
+            _this.cursorPoint = blocked ? new DOMPoint() : p;
+            if (x !== _this.cursorPosition[0] || y !== _this.cursorPosition[1]) {
+                _this.cursorPosition = [x, y];
+                _this.invalidatePointer();
             }
-            _this.cursorPoint = p;
-            _this.cursorPosition = [idx - 1, idy - 1];
-            _this.drawCursor();
-            if (isMobileDevice())
-                _this.drawBoard();
         };
         this.onMouseMove = function (e) {
             var canvas = _this.cursorCanvas;
             if (!canvas)
                 return;
             e.preventDefault();
-            var point = new DOMPoint(e.offsetX * dpr, e.offsetY * dpr);
+            var point = new DOMPoint(e.offsetX * _this.pixelRatio, e.offsetY * _this.pixelRatio);
             _this.setCursorWithRender(point);
         };
         this.calcTouchPoint = function (e) {
@@ -4352,7 +4405,7 @@ var GhostBan = /** @class */ (function () {
                 return point;
             var rect = canvas.getBoundingClientRect();
             var touches = e.changedTouches;
-            point = new DOMPoint((touches[0].clientX - rect.left) * dpr, (touches[0].clientY - rect.top) * dpr);
+            point = new DOMPoint((touches[0].clientX - rect.left) * _this.pixelRatio, (touches[0].clientY - rect.top) * _this.pixelRatio);
             return point;
         };
         this.onTouchStart = function (e) {
@@ -4361,6 +4414,7 @@ var GhostBan = /** @class */ (function () {
                 return;
             e.preventDefault();
             _this.touchMoving = true;
+            _this.invalidatePointer();
             var point = _this.calcTouchPoint(e);
             _this.touchStartPoint = point;
             _this.setCursorWithRender(point);
@@ -4382,6 +4436,7 @@ var GhostBan = /** @class */ (function () {
         };
         this.onTouchEnd = function () {
             _this.touchMoving = false;
+            _this.invalidatePointer();
         };
         this.calcCenter = function () {
             var visibleArea = _this.visibleArea;
@@ -4414,6 +4469,15 @@ var GhostBan = /** @class */ (function () {
                 else
                     return exports.Center.Center;
             }
+        };
+        this.drawFrame = function () {
+            _this.scheduledFrame = undefined;
+            _this.renderChanges();
+            if (_this.effects.length === 0)
+                return;
+            _this.effects = _this.effects.filter(function (effect) { return effect.play(); });
+            if (_this.effects.length > 0)
+                _this.scheduleRender();
         };
         this.clearAllCanvas = function () {
             _this.clearCanvas(_this.board);
@@ -4482,9 +4546,10 @@ var GhostBan = /** @class */ (function () {
             }
         };
         this.drawAnalysis = function (analysis) {
+            var _a;
             if (analysis === void 0) { analysis = _this.analysis; }
             var canvas = _this.analysisCanvas;
-            var _a = _this.options, _b = _a.theme, theme = _b === void 0 ? exports.Theme.BlackAndWhite : _b, analysisPointTheme = _a.analysisPointTheme, boardSize = _a.boardSize; _a.forceAnalysisBoardSize;
+            var _b = _this.options, theme = _b.theme, analysisPointTheme = _b.analysisPointTheme, boardSize = _b.boardSize;
             var _c = _this, mat = _c.mat, markup = _c.markup;
             if (!canvas || !analysis)
                 return;
@@ -4492,22 +4557,24 @@ var GhostBan = /** @class */ (function () {
             if (!ctx)
                 return;
             _this.clearAnalysisCanvas();
+            if (!analysis.moveInfos.some(function (move) { return move.move && move.move !== 'pass'; }))
+                return;
             var rootInfo = analysis.rootInfo;
+            var rowOffset = boardSize - JSON.parse(analysis.id).by;
+            var _d = _this.calcSpaceAndPadding(), space = _d.space, scaledPadding = _d.scaledPadding;
+            var policy = analysisPointTheme === exports.AnalysisPointTheme.Scenario
+                ? analysis.humanPolicy
+                : undefined;
+            var customAnalysisPointRenderer = (_a = _this.options.customAnalysisPointRenderers) === null || _a === void 0 ? void 0 : _a[analysisPointTheme];
             analysis.moveInfos.forEach(function (m) {
-                var _a;
                 if (!m.move || m.move === 'pass')
                     return;
-                var idObj = JSON.parse(analysis.id);
-                var analysisBoardSize = boardSize;
-                var offsetedMove = offsetA1Move(m.move, 0, analysisBoardSize - idObj.by);
-                if (!offsetedMove)
+                var _a = a1ToPos(m.move), i = _a.x, row = _a.y;
+                var j = row + rowOffset;
+                if (i < 0 || row < 0 || j < 0 || i >= mat.length || j >= mat[0].length)
                     return;
-                var _b = a1ToPos(offsetedMove), i = _b.x, j = _b.y;
-                if (i < 0 || j < 0 || i >= mat.length || j >= mat[0].length)
+                if (mat[i][j] !== exports.Ki.Empty)
                     return;
-                if (mat[i][j] !== 0)
-                    return;
-                var _c = _this.calcSpaceAndPadding(), space = _c.space, scaledPadding = _c.scaledPadding;
                 var x = scaledPadding + i * space;
                 var y = scaledPadding + j * space;
                 var ratio = 0.46;
@@ -4538,16 +4605,8 @@ var GhostBan = /** @class */ (function () {
                 if (markup[i][j].includes(exports.Markup.NeutralNode)) {
                     outlineColor = _this.getThemeProperty(exports.ThemePropertyKey.NeutralNodeColor);
                 }
-                var policyValue;
-                // Convert m.move to row-major index for policy array
-                // KataGo's policy array is stored in row-major order: policy[row * boardSize + col]
-                var _d = a1ToPos(m.move), col = _d.x, row = _d.y;
-                var policyIndex = row * analysisBoardSize + col;
-                if (analysisPointTheme === exports.AnalysisPointTheme.Scenario) {
-                    if (analysis.humanPolicy && analysis.humanPolicy.length > 0) {
-                        policyValue = analysis.humanPolicy[policyIndex];
-                    }
-                }
+                // KataGo policy is row-major in the input coordinates.
+                var policyValue = policy === null || policy === void 0 ? void 0 : policy[row * boardSize + i];
                 var pointOptions = {
                     ctx: ctx,
                     x: x,
@@ -4559,7 +4618,6 @@ var GhostBan = /** @class */ (function () {
                     theme: analysisPointTheme,
                     outlineColor: outlineColor,
                 };
-                var customAnalysisPointRenderer = (_a = _this.options.customAnalysisPointRenderers) === null || _a === void 0 ? void 0 : _a[analysisPointTheme];
                 if (customAnalysisPointRenderer) {
                     customAnalysisPointRenderer(pointOptions);
                 }
@@ -4593,7 +4651,7 @@ var GhostBan = /** @class */ (function () {
             if (!ctx)
                 return;
             if (clear)
-                _this.clearOwnershipCanvas();
+                _this.clearCanvas(canvas);
             var _d = _this.calcSpaceAndPadding(), space = _d.space, scaledPadding = _d.scaledPadding;
             var boardSize = _this.options.boardSize;
             var visibleArea = _this.visibleArea;
@@ -4634,121 +4692,121 @@ var GhostBan = /** @class */ (function () {
             if (markupCanvas === void 0) { markupCanvas = _this.markupCanvas; }
             if (clear === void 0) { clear = true; }
             var canvas = markupCanvas;
-            _this.options.theme;
-            if (canvas) {
-                if (clear)
-                    _this.clearCanvas(canvas);
-                var _loop_2 = function (i) {
-                    var _loop_3 = function (j) {
-                        var values = markup[i][j];
-                        values === null || values === void 0 ? void 0 : values.split('|').forEach(function (value) {
-                            if (value !== null && value !== '') {
-                                var _a = _this.calcSpaceAndPadding(), space = _a.space, scaledPadding = _a.scaledPadding;
-                                var x = scaledPadding + i * space;
-                                var y = scaledPadding + j * space;
-                                var ki = mat[i][j];
-                                var markup_1;
-                                var ctx = canvas.getContext('2d');
-                                if (ctx) {
-                                    switch (value) {
-                                        case exports.Markup.Circle: {
-                                            markup_1 = new CircleMarkup(ctx, x, y, space, ki, _this.createThemeContext());
-                                            break;
-                                        }
-                                        case exports.Markup.Current: {
-                                            markup_1 = new CircleSolidMarkup(ctx, x, y, space, ki, _this.createThemeContext());
-                                            break;
-                                        }
-                                        case exports.Markup.PositiveActiveNode:
-                                        case exports.Markup.PositiveDashedActiveNode:
-                                        case exports.Markup.PositiveDottedActiveNode:
-                                        case exports.Markup.NegativeActiveNode:
-                                        case exports.Markup.NegativeDashedActiveNode:
-                                        case exports.Markup.NegativeDottedActiveNode:
-                                        case exports.Markup.NeutralActiveNode:
-                                        case exports.Markup.NeutralDashedActiveNode:
-                                        case exports.Markup.NeutralDottedActiveNode:
-                                        case exports.Markup.WarningActiveNode:
-                                        case exports.Markup.WarningDashedActiveNode:
-                                        case exports.Markup.WarningDottedActiveNode:
-                                        case exports.Markup.DefaultActiveNode:
-                                        case exports.Markup.DefaultDashedActiveNode:
-                                        case exports.Markup.DefaultDottedActiveNode: {
-                                            var _b = _this.nodeMarkupStyles[value], color = _b.color, lineDash = _b.lineDash;
-                                            markup_1 = new ActiveNodeMarkup(ctx, x, y, space, ki, _this.createThemeContext(), exports.Markup.Circle);
-                                            markup_1.setColor(color);
-                                            markup_1.setLineDash(lineDash);
-                                            break;
-                                        }
-                                        case exports.Markup.PositiveNode:
-                                        case exports.Markup.PositiveDashedNode:
-                                        case exports.Markup.PositiveDottedNode:
-                                        case exports.Markup.NegativeNode:
-                                        case exports.Markup.NegativeDashedNode:
-                                        case exports.Markup.NegativeDottedNode:
-                                        case exports.Markup.NeutralNode:
-                                        case exports.Markup.NeutralDashedNode:
-                                        case exports.Markup.NeutralDottedNode:
-                                        case exports.Markup.WarningNode:
-                                        case exports.Markup.WarningDashedNode:
-                                        case exports.Markup.WarningDottedNode:
-                                        case exports.Markup.DefaultNode:
-                                        case exports.Markup.DefaultDashedNode:
-                                        case exports.Markup.DefaultDottedNode:
-                                        case exports.Markup.Node: {
-                                            var _c = _this.nodeMarkupStyles[value], color = _c.color, lineDash = _c.lineDash;
-                                            markup_1 = new NodeMarkup(ctx, x, y, space, ki, _this.createThemeContext(), exports.Markup.Circle);
-                                            markup_1.setColor(color);
-                                            markup_1.setLineDash(lineDash);
-                                            break;
-                                        }
-                                        case exports.Markup.Square: {
-                                            markup_1 = new SquareMarkup(ctx, x, y, space, ki, _this.createThemeContext());
-                                            break;
-                                        }
-                                        case exports.Markup.Triangle: {
-                                            markup_1 = new TriangleMarkup(ctx, x, y, space, ki, _this.createThemeContext());
-                                            break;
-                                        }
-                                        case exports.Markup.Cross: {
-                                            markup_1 = new CrossMarkup(ctx, x, y, space, ki, _this.createThemeContext());
-                                            break;
-                                        }
-                                        case exports.Markup.Highlight: {
-                                            markup_1 = new HighlightMarkup(ctx, x, y, space, ki, _this.createThemeContext());
-                                            break;
-                                        }
-                                        default: {
-                                            var customRenderer = _this.customMarkupRenderers[value];
-                                            if (customRenderer) {
-                                                customRenderer({
-                                                    ctx: ctx,
-                                                    x: x,
-                                                    y: y,
-                                                    s: space,
-                                                    ki: ki,
-                                                    themeContext: _this.createThemeContext(),
-                                                    value: value,
-                                                });
-                                            }
-                                            else if (value !== '') {
-                                                markup_1 = new TextMarkup(ctx, x, y, space, ki, _this.createThemeContext(), value);
-                                            }
-                                            break;
-                                        }
+            var ctx = canvas === null || canvas === void 0 ? void 0 : canvas.getContext('2d');
+            if (!ctx)
+                return;
+            if (clear)
+                _this.clearCanvas(canvas);
+            var _a = _this.calcSpaceAndPadding(), space = _a.space, scaledPadding = _a.scaledPadding;
+            var themeContext = _this.createThemeContext();
+            var _loop_1 = function (i) {
+                var _loop_2 = function (j) {
+                    var values = markup[i][j];
+                    if (!values)
+                        return "continue";
+                    values.split('|').forEach(function (value) {
+                        if (value !== '') {
+                            var x = scaledPadding + i * space;
+                            var y = scaledPadding + j * space;
+                            var ki = mat[i][j];
+                            var markup_1;
+                            switch (value) {
+                                case exports.Markup.Circle: {
+                                    markup_1 = new CircleMarkup(ctx, x, y, space, ki, themeContext);
+                                    break;
+                                }
+                                case exports.Markup.Current: {
+                                    markup_1 = new CircleSolidMarkup(ctx, x, y, space, ki, themeContext);
+                                    break;
+                                }
+                                case exports.Markup.PositiveActiveNode:
+                                case exports.Markup.PositiveDashedActiveNode:
+                                case exports.Markup.PositiveDottedActiveNode:
+                                case exports.Markup.NegativeActiveNode:
+                                case exports.Markup.NegativeDashedActiveNode:
+                                case exports.Markup.NegativeDottedActiveNode:
+                                case exports.Markup.NeutralActiveNode:
+                                case exports.Markup.NeutralDashedActiveNode:
+                                case exports.Markup.NeutralDottedActiveNode:
+                                case exports.Markup.WarningActiveNode:
+                                case exports.Markup.WarningDashedActiveNode:
+                                case exports.Markup.WarningDottedActiveNode:
+                                case exports.Markup.DefaultActiveNode:
+                                case exports.Markup.DefaultDashedActiveNode:
+                                case exports.Markup.DefaultDottedActiveNode: {
+                                    var _a = _this.nodeMarkupStyles[value], color = _a.color, lineDash = _a.lineDash;
+                                    markup_1 = new ActiveNodeMarkup(ctx, x, y, space, ki, themeContext, exports.Markup.Circle);
+                                    markup_1.setColor(color);
+                                    markup_1.setLineDash(lineDash);
+                                    break;
+                                }
+                                case exports.Markup.PositiveNode:
+                                case exports.Markup.PositiveDashedNode:
+                                case exports.Markup.PositiveDottedNode:
+                                case exports.Markup.NegativeNode:
+                                case exports.Markup.NegativeDashedNode:
+                                case exports.Markup.NegativeDottedNode:
+                                case exports.Markup.NeutralNode:
+                                case exports.Markup.NeutralDashedNode:
+                                case exports.Markup.NeutralDottedNode:
+                                case exports.Markup.WarningNode:
+                                case exports.Markup.WarningDashedNode:
+                                case exports.Markup.WarningDottedNode:
+                                case exports.Markup.DefaultNode:
+                                case exports.Markup.DefaultDashedNode:
+                                case exports.Markup.DefaultDottedNode:
+                                case exports.Markup.Node: {
+                                    var _b = _this.nodeMarkupStyles[value], color = _b.color, lineDash = _b.lineDash;
+                                    markup_1 = new NodeMarkup(ctx, x, y, space, ki, themeContext, exports.Markup.Circle);
+                                    markup_1.setColor(color);
+                                    markup_1.setLineDash(lineDash);
+                                    break;
+                                }
+                                case exports.Markup.Square: {
+                                    markup_1 = new SquareMarkup(ctx, x, y, space, ki, themeContext);
+                                    break;
+                                }
+                                case exports.Markup.Triangle: {
+                                    markup_1 = new TriangleMarkup(ctx, x, y, space, ki, themeContext);
+                                    break;
+                                }
+                                case exports.Markup.Cross: {
+                                    markup_1 = new CrossMarkup(ctx, x, y, space, ki, themeContext);
+                                    break;
+                                }
+                                case exports.Markup.Highlight: {
+                                    markup_1 = new HighlightMarkup(ctx, x, y, space, ki, themeContext);
+                                    break;
+                                }
+                                default: {
+                                    var customRenderer = _this.customMarkupRenderers[value];
+                                    if (customRenderer) {
+                                        customRenderer({
+                                            ctx: ctx,
+                                            x: x,
+                                            y: y,
+                                            s: space,
+                                            ki: ki,
+                                            themeContext: themeContext,
+                                            value: value,
+                                        });
                                     }
-                                    markup_1 === null || markup_1 === void 0 ? void 0 : markup_1.draw();
+                                    else if (value !== '') {
+                                        markup_1 = new TextMarkup(ctx, x, y, space, ki, themeContext, value);
+                                    }
+                                    break;
                                 }
                             }
-                        });
-                    };
-                    for (var j = 0; j < markup[i].length; j++) {
-                        _loop_3(j);
-                    }
+                            markup_1 === null || markup_1 === void 0 ? void 0 : markup_1.draw();
+                        }
+                    });
                 };
-                for (var i = 0; i < markup.length; i++) {
-                    _loop_2(i);
+                for (var j = 0; j < markup[i].length; j++) {
+                    _loop_2(j);
                 }
+            };
+            for (var i = 0; i < markup.length; i++) {
+                _loop_1(i);
             }
         };
         this.drawBoard = function (board, clear) {
@@ -4760,7 +4818,7 @@ var GhostBan = /** @class */ (function () {
             _this.drawBoardLine(board);
             _this.drawStars(board);
             if (_this.options.coordinate) {
-                _this.drawCoordinate();
+                _this.drawCoordinate(board);
             }
         };
         this.drawBan = function (board) {
@@ -4809,17 +4867,18 @@ var GhostBan = /** @class */ (function () {
             }
         };
         this.drawBoardLine = function (board) {
+            var _a;
             if (board === void 0) { board = _this.board; }
             if (!board)
                 return;
-            var _a = _this, visibleArea = _a.visibleArea, options = _a.options, mat = _a.mat, preventMoveMat = _a.preventMoveMat, cursorPosition = _a.cursorPosition;
+            var _b = _this, visibleArea = _b.visibleArea, options = _b.options, mat = _b.mat, preventMoveMat = _b.preventMoveMat, cursorPosition = _b.cursorPosition;
             var zoom = options.zoom, boardSize = options.boardSize, adaptiveBoardLine = options.adaptiveBoardLine; options.theme;
             var boardLineWidth = _this.getThemeProperty(exports.ThemePropertyKey.BoardLineWidth);
             var boardEdgeLineWidth = _this.getThemeProperty(exports.ThemePropertyKey.BoardEdgeLineWidth);
             var boardLineExtent = _this.getThemeProperty(exports.ThemePropertyKey.BoardLineExtent);
             var ctx = board.getContext('2d');
             if (ctx) {
-                var _b = _this.calcSpaceAndPadding(), space = _b.space, scaledPadding = _b.scaledPadding;
+                var _c = _this.calcSpaceAndPadding(), space = _c.space, scaledPadding = _c.scaledPadding;
                 var extendSpace = zoom ? boardLineExtent * space : 0;
                 var activeColor = _this.getThemeProperty(exports.ThemePropertyKey.ActiveColor);
                 var inactiveColor = _this.getThemeProperty(exports.ThemePropertyKey.InactiveColor);
@@ -4832,14 +4891,17 @@ var GhostBan = /** @class */ (function () {
                 var lineWidth = adaptiveBoardLine
                     ? board.width * adaptiveFactor
                     : boardLineWidth;
-                var _c = tslib.__read(cursorPosition, 2), cursorX = _c[0], cursorY = _c[1];
+                var mobile = isMobileDevice();
+                var highlight = mobile && _this.touchMoving;
+                var _d = tslib.__read(cursorPosition, 2), cursorX = _d[0], cursorY = _d[1];
                 var isValidPosition = cursorX >= 0 &&
                     cursorY >= 0 &&
                     cursorX < boardSize &&
                     cursorY < boardSize;
-                var isNotBlocked = isValidPosition && preventMoveMat[cursorX][cursorY] === 0;
-                var canPlaceStone = canMove(mat, cursorX, cursorY, _this.turn, _this.previousBoardState);
-                var allowMove = canPlaceStone && isNotBlocked;
+                var allowMove = highlight &&
+                    isValidPosition &&
+                    ((_a = preventMoveMat[cursorX]) === null || _a === void 0 ? void 0 : _a[cursorY]) === 0 &&
+                    canMove(mat, cursorX, cursorY, _this.turn, _this.previousBoardState);
                 for (var i = visibleArea[0][0]; i <= visibleArea[0][1]; i++) {
                     ctx.beginPath();
                     if ((visibleArea[0][0] === 0 && i === 0) ||
@@ -4849,9 +4911,7 @@ var GhostBan = /** @class */ (function () {
                     else {
                         ctx.lineWidth = lineWidth;
                     }
-                    if (isMobileDevice() &&
-                        i === _this.cursorPosition[0] &&
-                        _this.touchMoving) {
+                    if (highlight && i === cursorPosition[0]) {
                         ctx.lineWidth = ctx.lineWidth * touchingFactor;
                         ctx.strokeStyle = allowMove ? activeColor : inactiveColor;
                     }
@@ -4861,14 +4921,14 @@ var GhostBan = /** @class */ (function () {
                     var startPointY = i === 0 || i === boardSize - 1
                         ? scaledPadding + visibleArea[1][0] * space - edgeLineWidth / 2
                         : scaledPadding + visibleArea[1][0] * space;
-                    if (isMobileDevice()) {
-                        startPointY += dpr / 2;
+                    if (mobile) {
+                        startPointY += _this.pixelRatio / 2;
                     }
                     var endPointY = i === 0 || i === boardSize - 1
                         ? space * visibleArea[1][1] + scaledPadding + edgeLineWidth / 2
                         : space * visibleArea[1][1] + scaledPadding;
-                    if (isMobileDevice()) {
-                        endPointY -= dpr / 2;
+                    if (mobile) {
+                        endPointY -= _this.pixelRatio / 2;
                     }
                     if (visibleArea[1][0] > 0)
                         startPointY -= extendSpace;
@@ -4887,9 +4947,7 @@ var GhostBan = /** @class */ (function () {
                     else {
                         ctx.lineWidth = lineWidth;
                     }
-                    if (isMobileDevice() &&
-                        i === _this.cursorPosition[1] &&
-                        _this.touchMoving) {
+                    if (highlight && i === cursorPosition[1]) {
                         ctx.lineWidth = ctx.lineWidth * touchingFactor;
                         ctx.strokeStyle = allowMove ? activeColor : inactiveColor;
                     }
@@ -4902,11 +4960,11 @@ var GhostBan = /** @class */ (function () {
                     var endPointX = i === 0 || i === boardSize - 1
                         ? space * visibleArea[0][1] + scaledPadding + edgeLineWidth / 2
                         : space * visibleArea[0][1] + scaledPadding;
-                    if (isMobileDevice()) {
-                        startPointX += dpr / 2;
+                    if (mobile) {
+                        startPointX += _this.pixelRatio / 2;
                     }
-                    if (isMobileDevice()) {
-                        endPointX -= dpr / 2;
+                    if (mobile) {
+                        endPointX -= _this.pixelRatio / 2;
                     }
                     if (visibleArea[0][0] > 0)
                         startPointX -= extendSpace;
@@ -4947,8 +5005,9 @@ var GhostBan = /** @class */ (function () {
                 });
             }
         };
-        this.drawCoordinate = function () {
-            var _a = _this, board = _a.board, options = _a.options, visibleArea = _a.visibleArea;
+        this.drawCoordinate = function (board) {
+            if (board === void 0) { board = _this.board; }
+            var _a = _this, options = _a.options, visibleArea = _a.visibleArea;
             if (!board)
                 return;
             var boardSize = options.boardSize; options.zoom; var padding = options.padding; options.theme;
@@ -5052,37 +5111,35 @@ var GhostBan = /** @class */ (function () {
             return { space: space, scaledPadding: scaledPadding, scaledBoardExtent: scaledBoardExtent };
         };
         this.playEffect = function (mat, effectMat, clear) {
+            var _a;
             if (mat === void 0) { mat = _this.mat; }
             if (effectMat === void 0) { effectMat = _this.effectMat; }
             if (clear === void 0) { clear = true; }
-            var canvas = _this.effectCanvas;
-            if (canvas) {
-                if (clear)
-                    _this.clearCanvas(canvas);
-                for (var i = 0; i < effectMat.length; i++) {
-                    for (var j = 0; j < effectMat[i].length; j++) {
-                        var value = effectMat[i][j];
-                        var _a = _this.calcSpaceAndPadding(), space = _a.space, scaledPadding = _a.scaledPadding;
+            var ctx = (_a = _this.effectCanvas) === null || _a === void 0 ? void 0 : _a.getContext('2d');
+            if (!ctx)
+                return;
+            _this.renderChanges();
+            if (clear) {
+                _this.effects = [];
+                _this.clearCanvas(_this.effectCanvas);
+            }
+            var _b = _this.calcSpaceAndPadding(), space = _b.space, scaledPadding = _b.scaledPadding;
+            for (var i = 0; i < effectMat.length; i++) {
+                for (var j = 0; j < effectMat[i].length; j++) {
+                    if (effectMat[i][j] === exports.Effect.Ban) {
                         var x = scaledPadding + i * space;
                         var y = scaledPadding + j * space;
-                        var ki = mat[i][j];
-                        var effect = void 0;
-                        var ctx = canvas.getContext('2d');
-                        if (ctx) {
-                            switch (value) {
-                                case exports.Effect.Ban: {
-                                    effect = new BanEffect(ctx, x, y, space, ki);
-                                    effect.play();
-                                    break;
-                                }
-                            }
-                            effectMat[i][j] = exports.Effect.None;
-                        }
+                        _this.effects.push(new BanEffect(ctx, x, y, space, mat[i][j]));
                     }
+                    effectMat[i][j] = exports.Effect.None;
                 }
+            }
+            if (effectMat !== _this.effectMat) {
                 var boardSize = _this.options.boardSize;
                 _this.setEffectMat(empty([boardSize, boardSize]));
             }
+            if (_this.effects.length > 0)
+                _this.scheduleRender();
         };
         this.drawCursor = function () {
             var _a, _b;
@@ -5147,75 +5204,53 @@ var GhostBan = /** @class */ (function () {
             }
         };
         this.drawStones = function (mat, canvas, clear) {
+            var _a, _b;
             if (mat === void 0) { mat = _this.mat; }
             if (canvas === void 0) { canvas = _this.canvas; }
             if (clear === void 0) { clear = true; }
-            var _a = _this.options, _b = _a.theme, theme = _b === void 0 ? exports.Theme.BlackAndWhite : _b, themeResources = _a.themeResources;
+            var ctx = canvas === null || canvas === void 0 ? void 0 : canvas.getContext('2d');
+            if (!canvas || !ctx)
+                return;
             if (clear)
-                _this.clearCanvas();
-            if (canvas) {
-                for (var i = 0; i < mat.length; i++) {
-                    for (var j = 0; j < mat[i].length; j++) {
-                        var value = mat[i][j];
-                        if (value !== 0) {
-                            var ctx = canvas.getContext('2d');
-                            if (ctx) {
-                                setImageSmoothingQuality(ctx);
-                                var _c = _this.calcSpaceAndPadding(), space = _c.space, scaledPadding = _c.scaledPadding;
-                                var x = scaledPadding + i * space;
-                                var y = scaledPadding + j * space;
-                                var ratio = _this.getThemeProperty('stoneRatio');
-                                ctx.save();
-                                if (theme !== exports.Theme.Subdued &&
-                                    theme !== exports.Theme.BlackAndWhite &&
-                                    theme !== exports.Theme.Flat &&
-                                    theme !== exports.Theme.Warm &&
-                                    theme !== exports.Theme.Dark &&
-                                    theme !== exports.Theme.HighContrast) {
-                                    ctx.shadowOffsetX = 3;
-                                    ctx.shadowOffsetY = 3;
-                                    ctx.shadowColor = _this.getThemeProperty('shadowColor');
-                                    ctx.shadowBlur = 8;
-                                }
-                                else {
-                                    ctx.shadowOffsetX = 0;
-                                    ctx.shadowOffsetY = 0;
-                                    ctx.shadowBlur = 0;
-                                }
-                                var stone = void 0;
-                                switch (theme) {
-                                    case exports.Theme.BlackAndWhite:
-                                    case exports.Theme.Flat:
-                                    case exports.Theme.Warm:
-                                    case exports.Theme.HighContrast: {
-                                        stone = new FlatStone(ctx, x, y, value, _this.createThemeContext());
-                                        stone.setSize(space * ratio * 2);
-                                        break;
-                                    }
-                                    case exports.Theme.Dark: {
-                                        stone = new FlatStone(ctx, x, y, value, _this.createThemeContext());
-                                        stone.setSize(space * ratio * 2);
-                                        break;
-                                    }
-                                    default: {
-                                        var boardPixelSize = (canvas === null || canvas === void 0 ? void 0 : canvas.width) || 512;
-                                        var resources = getThemeResources(theme, themeResources, boardPixelSize);
-                                        if (resources) {
-                                            var blacks = resources.blacks.map(function (i) { return images[i]; });
-                                            var whites = resources.whites.map(function (i) { return images[i]; });
-                                            var mod = i + 10 + j;
-                                            stone = new ImageStone(ctx, x, y, value, mod, blacks, whites, _this.createThemeContext());
-                                            stone.setSize(space * ratio * 2);
-                                        }
-                                    }
-                                }
-                                stone === null || stone === void 0 ? void 0 : stone.draw();
-                                ctx.restore();
-                            }
-                        }
-                    }
+                _this.clearCanvas(canvas);
+            setImageSmoothingQuality(ctx);
+            var _c = _this.options, theme = _c.theme, themeResources = _c.themeResources;
+            var flat = theme === exports.Theme.BlackAndWhite ||
+                theme === exports.Theme.Flat ||
+                theme === exports.Theme.Warm ||
+                theme === exports.Theme.Dark ||
+                theme === exports.Theme.HighContrast;
+            var resources = flat
+                ? null
+                : getThemeResources(theme, themeResources, canvas.width);
+            var blacks = (_a = resources === null || resources === void 0 ? void 0 : resources.blacks.map(function (url) { return images[url]; })) !== null && _a !== void 0 ? _a : [];
+            var whites = (_b = resources === null || resources === void 0 ? void 0 : resources.whites.map(function (url) { return images[url]; })) !== null && _b !== void 0 ? _b : [];
+            if (!flat && !resources)
+                return;
+            var _d = _this.calcSpaceAndPadding(), space = _d.space, scaledPadding = _d.scaledPadding;
+            var size = space * _this.getThemeProperty('stoneRatio') * 2;
+            var themeContext = _this.createThemeContext();
+            var shadow = !flat && theme !== exports.Theme.Subdued;
+            ctx.save();
+            ctx.shadowOffsetX = ctx.shadowOffsetY = shadow ? 3 : 0;
+            ctx.shadowBlur = shadow ? 8 : 0;
+            if (shadow)
+                ctx.shadowColor = _this.getThemeProperty('shadowColor');
+            for (var i = 0; i < mat.length; i++) {
+                for (var j = 0; j < mat[i].length; j++) {
+                    var value = mat[i][j];
+                    if (value === exports.Ki.Empty)
+                        continue;
+                    var x = scaledPadding + i * space;
+                    var y = scaledPadding + j * space;
+                    var stone = flat
+                        ? new FlatStone(ctx, x, y, value, themeContext)
+                        : new ImageStone(ctx, x, y, value, i + 10 + j, blacks, whites, themeContext);
+                    stone.setSize(size);
+                    stone.draw();
                 }
             }
+            ctx.restore();
         };
         this.options = tslib.__assign(tslib.__assign(tslib.__assign({}, this.defaultOptions), options), { themeOptions: tslib.__assign(tslib.__assign({}, this.defaultOptions.themeOptions), (options.themeOptions || {})) });
         this.customMarkupRenderers = tslib.__assign(tslib.__assign({}, this.getDefaultCustomMarkupRenderers()), (options.customMarkupRenderers || {}));
@@ -5411,7 +5446,12 @@ var GhostBan = /** @class */ (function () {
             _a);
     };
     GhostBan.prototype.setTurn = function (turn) {
+        if (this.turn === turn)
+            return;
         this.turn = turn;
+        this.dirtyLayers |= 16 /* Layer.Cursor */;
+        if (this.touchMoving)
+            this.dirtyLayers |= 2 /* Layer.Board */;
     };
     GhostBan.prototype.setPreviousBoardState = function (boardState) {
         this.previousBoardState = boardState;
@@ -5428,40 +5468,59 @@ var GhostBan = /** @class */ (function () {
     GhostBan.prototype.setBoardSize = function (size) {
         this.options.boardSize = Math.min(size, MAX_BOARD_SIZE);
     };
-    GhostBan.prototype.resize = function () {
-        if (!this.canvas ||
-            !this.cursorCanvas ||
-            !this.dom ||
-            !this.board ||
-            !this.markupCanvas ||
-            !this.ownershipCanvas ||
-            !this.analysisCanvas ||
-            !this.effectCanvas)
-            return;
-        var canvases = [
+    GhostBan.prototype.getCanvases = function () {
+        return [
             this.board,
             this.canvas,
-            this.markupCanvas,
             this.ownershipCanvas,
-            this.cursorCanvas,
+            this.markupCanvas,
             this.analysisCanvas,
+            this.cursorCanvas,
             this.effectCanvas,
         ];
+    };
+    GhostBan.prototype.resize = function () {
+        var e_1, _a;
+        var _b;
+        var dom = this.dom;
+        if (!dom)
+            return;
         var size = this.options.size;
-        var clientWidth = this.dom.clientWidth;
-        canvases.forEach(function (canvas) {
-            if (size) {
-                canvas.width = size * dpr;
-                canvas.height = size * dpr;
+        var dimension = size !== null && size !== void 0 ? size : dom.clientWidth;
+        this.pixelRatio = ((_b = dom.ownerDocument.defaultView) === null || _b === void 0 ? void 0 : _b.devicePixelRatio) || 1;
+        var pixels = Math.floor(dimension * this.pixelRatio);
+        var cssSize = size === undefined ? dimension + 'px' : '';
+        var changed = false;
+        try {
+            for (var _c = tslib.__values(this.getCanvases()), _d = _c.next(); !_d.done; _d = _c.next()) {
+                var canvas = _d.value;
+                if (!canvas)
+                    continue;
+                if (canvas.style.width !== cssSize)
+                    canvas.style.width = cssSize;
+                if (canvas.style.height !== cssSize)
+                    canvas.style.height = cssSize;
+                if (canvas.width !== pixels) {
+                    canvas.width = pixels;
+                    changed = true;
+                }
+                if (canvas.height !== pixels) {
+                    canvas.height = pixels;
+                    changed = true;
+                }
             }
-            else {
-                canvas.style.width = clientWidth + 'px';
-                canvas.style.height = clientWidth + 'px';
-                canvas.width = Math.floor(clientWidth * dpr);
-                canvas.height = Math.floor(clientWidth * dpr);
+        }
+        catch (e_1_1) { e_1 = { error: e_1_1 }; }
+        finally {
+            try {
+                if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
             }
-        });
-        this.render();
+            finally { if (e_1) throw e_1.error; }
+        }
+        if (changed && pixels > 0) {
+            this.loadThemeImages();
+            this.render();
+        }
     };
     GhostBan.prototype.createCanvas = function (id, pointerEvents) {
         if (pointerEvents === void 0) { pointerEvents = true; }
@@ -5474,7 +5533,7 @@ var GhostBan = /** @class */ (function () {
         return canvas;
     };
     GhostBan.prototype.init = function (dom) {
-        var _this = this;
+        this.destroy();
         var size = this.options.boardSize;
         this.mat = zeros([size, size]);
         this.markup = empty([size, size]);
@@ -5497,55 +5556,155 @@ var GhostBan = /** @class */ (function () {
         dom.appendChild(this.effectCanvas);
         this.resize();
         this.renderInteractive();
-        if (typeof window !== 'undefined') {
-            window.addEventListener('resize', function () {
-                _this.resize();
-            });
+        var view = dom.ownerDocument.defaultView;
+        view === null || view === void 0 ? void 0 : view.addEventListener('resize', this.onResize);
+        if (view === null || view === void 0 ? void 0 : view.ResizeObserver) {
+            this.resizeObserver = new view.ResizeObserver(this.onResize);
+            this.resizeObserver.observe(dom);
         }
+    };
+    GhostBan.prototype.destroy = function () {
+        var e_2, _a;
+        var _b, _c;
+        var view = (_b = this.dom) === null || _b === void 0 ? void 0 : _b.ownerDocument.defaultView;
+        view === null || view === void 0 ? void 0 : view.removeEventListener('resize', this.onResize);
+        (_c = this.resizeObserver) === null || _c === void 0 ? void 0 : _c.disconnect();
+        this.resizeObserver = undefined;
+        this.removePointerListeners();
+        if (this.scheduledFrame !== undefined)
+            cancelAnimationFrame(this.scheduledFrame);
+        this.scheduledFrame = undefined;
+        if (this.themeRequest)
+            this.themeRequest.ready = undefined;
+        this.themeRequest = undefined;
+        this.effects = [];
+        this.touchMoving = false;
+        this.cursorPosition = [-1, -1];
+        this.actualCursorPosition = [-1, -1];
+        try {
+            for (var _d = tslib.__values(this.getCanvases()), _e = _d.next(); !_e.done; _e = _d.next()) {
+                var canvas = _e.value;
+                canvas === null || canvas === void 0 ? void 0 : canvas.remove();
+            }
+        }
+        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        finally {
+            try {
+                if (_e && !_e.done && (_a = _d.return)) _a.call(_d);
+            }
+            finally { if (e_2) throw e_2.error; }
+        }
+        this.board =
+            this.canvas =
+                this.ownershipCanvas =
+                    this.markupCanvas =
+                        this.analysisCanvas =
+                            this.cursorCanvas =
+                                this.effectCanvas =
+                                    undefined;
+        this.dom = undefined;
+        this.dirtyLayers = 255 /* Layer.All */;
     };
     GhostBan.prototype.setOptions = function (options) {
-        var previousShowAnalysis = this.options.showAnalysis;
-        var previousShowOwnership = this.options.showOwnership;
-        this.options = tslib.__assign(tslib.__assign(tslib.__assign({}, this.options), options), { themeOptions: tslib.__assign(tslib.__assign({}, this.options.themeOptions), (options.themeOptions || {})) });
-        this.updateNodeMarkupStyles();
-        this.renderInteractive();
-        if (previousShowAnalysis && !this.options.showAnalysis) {
-            this.clearAnalysisCanvas();
+        var previous = this.options;
+        this.options = tslib.__assign(tslib.__assign(tslib.__assign({}, previous), options), { themeOptions: tslib.__assign(tslib.__assign({}, previous.themeOptions), (options.themeOptions || {})) });
+        var next = this.options;
+        if (previous.interactive !== next.interactive)
+            this.renderInteractive();
+        if (previous.theme !== next.theme ||
+            previous.themeResources !== next.themeResources) {
+            this.loadThemeImages();
+            this.dirtyLayers |= 62 /* Layer.Theme */;
         }
-        if (previousShowOwnership && !this.options.showOwnership) {
-            this.clearOwnershipCanvas();
+        if (previous.theme !== next.theme || options.themeOptions)
+            this.updateNodeMarkupStyles();
+        if (previous.coordinate !== next.coordinate ||
+            previous.zoom !== next.zoom ||
+            previous.dynamicPadding !== next.dynamicPadding ||
+            previous.extent !== next.extent ||
+            previous.boardSize !== next.boardSize ||
+            previous.theme !== next.theme ||
+            options.themeOptions) {
+            this.dirtyLayers |= 255 /* Layer.All */;
         }
-        if (!previousShowAnalysis && this.options.showAnalysis && this.analysis) {
-            this.drawAnalysis();
+        if (previous.showAnalysis !== next.showAnalysis ||
+            previous.analysisPointTheme !== next.analysisPointTheme ||
+            previous.forceAnalysisBoardSize !== next.forceAnalysisBoardSize ||
+            previous.customAnalysisPointRenderers !==
+                next.customAnalysisPointRenderers) {
+            this.dirtyLayers |= 32 /* Layer.Analysis */;
         }
-        if (!previousShowOwnership && this.options.showOwnership && this.analysis) {
-            this.drawOwnership();
+        if (previous.showOwnership !== next.showOwnership)
+            this.dirtyLayers |= 64 /* Layer.Ownership */;
+        if (previous.adaptiveStarSize !== next.adaptiveStarSize ||
+            previous.adaptiveBoardLine !== next.adaptiveBoardLine) {
+            this.dirtyLayers |= 2 /* Layer.Board */;
         }
+        if (previous.customMarkupRenderers !== next.customMarkupRenderers) {
+            this.customMarkupRenderers = tslib.__assign(tslib.__assign({}, this.getDefaultCustomMarkupRenderers()), next.customMarkupRenderers);
+            this.dirtyLayers |= 8 /* Layer.Markup */;
+        }
+        if (previous.size !== next.size)
+            this.resize();
+        if (this.dirtyLayers)
+            this.scheduleRender();
     };
     GhostBan.prototype.setMat = function (mat) {
+        if (mat === this.mat)
+            return;
+        if (!this.visibleAreaMat)
+            this.setVisibleAreaMat(mat);
+        if (mat.length !== this.mat.length)
+            this.dirtyLayers |= 255 /* Layer.All */;
         this.mat = mat;
-        if (!this.visibleAreaMat) {
-            this.visibleAreaMat = mat;
-        }
+        this.dirtyLayers |=
+            4 /* Layer.Stones */ |
+                8 /* Layer.Markup */ |
+                16 /* Layer.Cursor */ |
+                32 /* Layer.Analysis */ |
+                64 /* Layer.Ownership */ |
+                128 /* Layer.Effects */;
+        if (this.touchMoving)
+            this.dirtyLayers |= 2 /* Layer.Board */;
     };
     GhostBan.prototype.setVisibleAreaMat = function (mat) {
+        if (mat === this.visibleAreaMat)
+            return;
         this.visibleAreaMat = mat;
+        if (this.options.zoom)
+            this.dirtyLayers |= 255 /* Layer.All */;
     };
     GhostBan.prototype.setPreventMoveMat = function (mat) {
+        if (mat === this.preventMoveMat)
+            return;
         this.preventMoveMat = mat;
+        if (this.touchMoving)
+            this.dirtyLayers |= 2 /* Layer.Board */;
     };
     GhostBan.prototype.setEffectMat = function (mat) {
         this.effectMat = mat;
     };
     GhostBan.prototype.setMarkup = function (markup) {
+        if (markup === this.markup)
+            return;
         this.markup = markup;
+        this.dirtyLayers |= 8 /* Layer.Markup */ | 32 /* Layer.Analysis */;
     };
     GhostBan.prototype.setCursor = function (cursor, value) {
         if (value === void 0) { value = ''; }
+        if (cursor === this.cursor && value === this.cursorValue)
+            return;
         this.cursor = cursor;
         this.cursorValue = value;
+        this.dirtyLayers |= 16 /* Layer.Cursor */;
     };
-    GhostBan.prototype.renderInteractive = function () {
+    GhostBan.prototype.invalidatePointer = function () {
+        this.dirtyLayers |= 16 /* Layer.Cursor */;
+        if (isMobileDevice())
+            this.dirtyLayers |= 2 /* Layer.Board */;
+        this.scheduleRender();
+    };
+    GhostBan.prototype.removePointerListeners = function () {
         var canvas = this.cursorCanvas;
         if (!canvas)
             return;
@@ -5554,49 +5713,61 @@ var GhostBan = /** @class */ (function () {
         canvas.removeEventListener('touchstart', this.onTouchStart);
         canvas.removeEventListener('touchmove', this.onTouchMove);
         canvas.removeEventListener('touchend', this.onTouchEnd);
-        if (this.options.interactive) {
+        canvas.removeEventListener('touchcancel', this.onTouchEnd);
+    };
+    GhostBan.prototype.renderInteractive = function () {
+        this.removePointerListeners();
+        var canvas = this.cursorCanvas;
+        if (canvas && this.options.interactive) {
             canvas.addEventListener('mousemove', this.onMouseMove);
             canvas.addEventListener('mouseout', this.onMouseMove);
             canvas.addEventListener('touchstart', this.onTouchStart);
             canvas.addEventListener('touchmove', this.onTouchMove);
             canvas.addEventListener('touchend', this.onTouchEnd);
+            canvas.addEventListener('touchcancel', this.onTouchEnd);
         }
     };
     GhostBan.prototype.setAnalysis = function (analysis) {
-        this.analysis = analysis;
-        if (!analysis) {
-            this.clearAnalysisCanvas();
-            this.clearOwnershipCanvas();
+        if (!analysis && !this.analysis)
             return;
-        }
-        if (this.options.showAnalysis)
-            this.drawAnalysis(analysis);
-        if (this.options.showOwnership)
-            this.drawOwnership();
+        this.analysis = analysis;
+        this.dirtyLayers |= 32 /* Layer.Analysis */ | 64 /* Layer.Ownership */;
+        this.scheduleRender();
+    };
+    GhostBan.prototype.loadThemeImages = function () {
+        var _this = this;
+        var _a;
+        var width = (_a = this.canvas) === null || _a === void 0 ? void 0 : _a.width;
+        if (!width)
+            return;
+        var _b = this.options, theme = _b.theme, themeResources = _b.themeResources;
+        var resources = getThemeResources(theme, themeResources, width);
+        var urls = resources
+            ? tslib.__spreadArray([], tslib.__read(new Set(tslib.__spreadArray(tslib.__spreadArray(tslib.__spreadArray([], tslib.__read((resources.board ? [resources.board] : [])), false), tslib.__read(resources.blacks), false), tslib.__read(resources.whites), false))), false) : [];
+        var previous = this.themeRequest;
+        if ((previous === null || previous === void 0 ? void 0 : previous.urls.length) === urls.length &&
+            urls.every(function (url, index) { return previous.urls[index] === url; }))
+            return;
+        if (previous)
+            previous.ready = undefined;
+        var request = { urls: urls };
+        this.themeRequest = request;
+        var pending = urls.filter(function (url) { return !images[url]; });
+        if (!pending.length)
+            return;
+        request.ready = function () {
+            _this.dirtyLayers |= 2 /* Layer.Board */ | 4 /* Layer.Stones */;
+            _this.scheduleRender();
+        };
+        void Promise.all(pending.map(loadImage)).then(function () {
+            var _a;
+            (_a = request.ready) === null || _a === void 0 ? void 0 : _a.call(request);
+            request.ready = undefined;
+        });
     };
     GhostBan.prototype.setTheme = function (theme, options) {
-        var _this = this;
         if (options === void 0) { options = {}; }
-        var themeResources = this.options.themeResources;
-        if (!themeResources[theme])
-            return;
-        // Get all theme resources for preloading (all resolutions)
-        var allThemeImages = getAllThemeResources(theme, themeResources);
-        this.options.theme = theme;
-        this.options = tslib.__assign(tslib.__assign(tslib.__assign(tslib.__assign({}, this.options), { theme: theme }), options), { themeOptions: tslib.__assign(tslib.__assign({}, this.options.themeOptions), (options.themeOptions || {})) });
-        this.updateNodeMarkupStyles();
-        // Redraw callback after image loading completes
-        var onImageLoaded = function (url) {
-            _this.drawBoard();
-            _this.drawStones();
-        };
-        // Preload all theme resources (all resolutions)
-        preload(allThemeImages, function () {
-            _this.drawBoard();
-            _this.render();
-        }, onImageLoaded);
-        this.drawBoard();
-        this.render();
+        this.setOptions(tslib.__assign({ theme: theme }, options));
     };
     GhostBan.prototype.calcDynamicPadding = function (visibleAreaSize) {
         var coordinate = this.options.coordinate;
@@ -5609,121 +5780,118 @@ var GhostBan = /** @class */ (function () {
     };
     GhostBan.prototype.zoomBoard = function (zoom) {
         if (zoom === void 0) { zoom = false; }
-        var _a = this, canvas = _a.canvas, analysisCanvas = _a.analysisCanvas, ownershipCanvas = _a.ownershipCanvas, board = _a.board, cursorCanvas = _a.cursorCanvas, markupCanvas = _a.markupCanvas, effectCanvas = _a.effectCanvas;
+        var canvas = this.canvas;
         if (!canvas)
             return;
-        var _b = this.options, boardSize = _b.boardSize, extent = _b.extent, padding = _b.padding, dynamicPadding = _b.dynamicPadding;
-        var boardLineExtent = this.getThemeProperty(exports.ThemePropertyKey.BoardLineExtent);
-        var zoomedVisibleArea = calcVisibleArea(this.visibleAreaMat, extent, false);
-        var ctx = canvas === null || canvas === void 0 ? void 0 : canvas.getContext('2d');
-        var boardCtx = board === null || board === void 0 ? void 0 : board.getContext('2d');
-        var cursorCtx = cursorCanvas === null || cursorCanvas === void 0 ? void 0 : cursorCanvas.getContext('2d');
-        var markupCtx = markupCanvas === null || markupCanvas === void 0 ? void 0 : markupCanvas.getContext('2d');
-        var analysisCtx = analysisCanvas === null || analysisCanvas === void 0 ? void 0 : analysisCanvas.getContext('2d');
-        var effectCtx = effectCanvas === null || effectCanvas === void 0 ? void 0 : effectCanvas.getContext('2d');
-        var ownershipCtx = ownershipCanvas === null || ownershipCanvas === void 0 ? void 0 : ownershipCanvas.getContext('2d');
+        var _a = this.options, boardSize = _a.boardSize, extent = _a.extent, dynamicPadding = _a.dynamicPadding;
         var visibleArea = zoom
-            ? zoomedVisibleArea
+            ? calcVisibleArea(this.visibleAreaMat, extent, false)
             : [
                 [0, boardSize - 1],
                 [0, boardSize - 1],
             ];
         this.visibleArea = visibleArea;
         var visibleAreaSize = Math.max(visibleArea[0][1] - visibleArea[0][0], visibleArea[1][1] - visibleArea[1][0]);
-        if (dynamicPadding) {
+        if (dynamicPadding)
             this.calcDynamicPadding(visibleAreaSize);
-        }
-        else {
+        else
             this.options.padding = DEFAULT_OPTIONS.padding;
-        }
+        var transform = new DOMMatrix();
         if (zoom) {
+            var padding = this.options.padding;
             var space = this.calcSpaceAndPadding().space;
             var center = this.calcCenter();
-            if (dynamicPadding) {
-                this.calcDynamicPadding(visibleAreaSize);
-            }
-            else {
-                this.options.padding = DEFAULT_OPTIONS.padding;
-            }
-            var extraVisibleSize = boardLineExtent * 2 + 1;
-            if (center === exports.Center.TopRight ||
+            var lineExtent = this.getThemeProperty(exports.ThemePropertyKey.BoardLineExtent);
+            var corner = center === exports.Center.TopRight ||
                 center === exports.Center.TopLeft ||
                 center === exports.Center.BottomRight ||
-                center === exports.Center.BottomLeft) {
-                extraVisibleSize = boardLineExtent + 0.5;
-            }
-            var zoomedBoardSize = visibleAreaSize + extraVisibleSize;
-            if (zoomedBoardSize < boardSize) {
-                var scale = (canvas.width - padding * 2) / (zoomedBoardSize * space);
-                var offsetX = visibleArea[0][0] * space * scale +
-                    padding * scale -
-                    padding -
-                    (space * extraVisibleSize * scale) / 2 +
-                    (space * scale) / 2;
-                var offsetY = visibleArea[1][0] * space * scale +
-                    padding * scale -
-                    padding -
-                    (space * extraVisibleSize * scale) / 2 +
-                    (space * scale) / 2;
-                this.transMat = new DOMMatrix();
-                this.transMat.translateSelf(-offsetX, -offsetY);
-                this.transMat.scaleSelf(scale, scale);
-                ctx === null || ctx === void 0 ? void 0 : ctx.setTransform(this.transMat);
-                boardCtx === null || boardCtx === void 0 ? void 0 : boardCtx.setTransform(this.transMat);
-                analysisCtx === null || analysisCtx === void 0 ? void 0 : analysisCtx.setTransform(this.transMat);
-                cursorCtx === null || cursorCtx === void 0 ? void 0 : cursorCtx.setTransform(this.transMat);
-                markupCtx === null || markupCtx === void 0 ? void 0 : markupCtx.setTransform(this.transMat);
-                effectCtx === null || effectCtx === void 0 ? void 0 : effectCtx.setTransform(this.transMat);
-                ownershipCtx === null || ownershipCtx === void 0 ? void 0 : ownershipCtx.setTransform(this.transMat);
-            }
-            else {
-                this.resetTransform();
+                center === exports.Center.BottomLeft;
+            var extra = corner ? lineExtent + 0.5 : lineExtent * 2 + 1;
+            var zoomedSize = visibleAreaSize + extra;
+            if (zoomedSize < boardSize) {
+                var scale = (canvas.width - padding * 2) / (zoomedSize * space);
+                var inset = padding * scale - padding - (space * (extra - 1) * scale) / 2;
+                var x = visibleArea[0][0] * space * scale + inset;
+                var y = visibleArea[1][0] * space * scale + inset;
+                transform.translateSelf(-x, -y);
+                transform.scaleSelf(scale, scale);
             }
         }
-        else {
-            this.resetTransform();
-        }
+        this.applyTransform(transform);
     };
     GhostBan.prototype.calcBoardVisibleArea = function (zoom) {
-        this.zoomBoard(this.options.zoom);
+        if (zoom === void 0) { zoom = this.options.zoom; }
+        this.zoomBoard(zoom);
+    };
+    GhostBan.prototype.applyTransform = function (transform) {
+        var e_3, _a;
+        var _b;
+        this.transMat = transform;
+        try {
+            for (var _c = tslib.__values(this.getCanvases()), _d = _c.next(); !_d.done; _d = _c.next()) {
+                var canvas = _d.value;
+                (_b = canvas === null || canvas === void 0 ? void 0 : canvas.getContext('2d')) === null || _b === void 0 ? void 0 : _b.setTransform(transform);
+            }
+        }
+        catch (e_3_1) { e_3 = { error: e_3_1 }; }
+        finally {
+            try {
+                if (_d && !_d.done && (_a = _c.return)) _a.call(_c);
+            }
+            finally { if (e_3) throw e_3.error; }
+        }
     };
     GhostBan.prototype.resetTransform = function () {
-        var _a = this, canvas = _a.canvas, analysisCanvas = _a.analysisCanvas, ownershipCanvas = _a.ownershipCanvas, board = _a.board, cursorCanvas = _a.cursorCanvas, markupCanvas = _a.markupCanvas, effectCanvas = _a.effectCanvas;
-        var ctx = canvas === null || canvas === void 0 ? void 0 : canvas.getContext('2d');
-        var boardCtx = board === null || board === void 0 ? void 0 : board.getContext('2d');
-        var cursorCtx = cursorCanvas === null || cursorCanvas === void 0 ? void 0 : cursorCanvas.getContext('2d');
-        var markupCtx = markupCanvas === null || markupCanvas === void 0 ? void 0 : markupCanvas.getContext('2d');
-        var analysisCtx = analysisCanvas === null || analysisCanvas === void 0 ? void 0 : analysisCanvas.getContext('2d');
-        var effectCtx = effectCanvas === null || effectCanvas === void 0 ? void 0 : effectCanvas.getContext('2d');
-        var ownershipCtx = ownershipCanvas === null || ownershipCanvas === void 0 ? void 0 : ownershipCanvas.getContext('2d');
-        this.transMat = new DOMMatrix();
-        ctx === null || ctx === void 0 ? void 0 : ctx.resetTransform();
-        boardCtx === null || boardCtx === void 0 ? void 0 : boardCtx.resetTransform();
-        analysisCtx === null || analysisCtx === void 0 ? void 0 : analysisCtx.resetTransform();
-        cursorCtx === null || cursorCtx === void 0 ? void 0 : cursorCtx.resetTransform();
-        markupCtx === null || markupCtx === void 0 ? void 0 : markupCtx.resetTransform();
-        effectCtx === null || effectCtx === void 0 ? void 0 : effectCtx.resetTransform();
-        ownershipCtx === null || ownershipCtx === void 0 ? void 0 : ownershipCtx.resetTransform();
+        this.applyTransform(new DOMMatrix());
+    };
+    GhostBan.prototype.scheduleRender = function () {
+        if (this.dom && this.scheduledFrame === undefined) {
+            this.scheduledFrame = requestAnimationFrame(this.drawFrame);
+        }
     };
     GhostBan.prototype.render = function () {
-        var mat = this.mat;
-        if (this.mat && mat[0])
-            this.options.boardSize = mat[0].length;
-        this.zoomBoard(this.options.zoom);
-        this.zoomBoard(this.options.zoom);
-        this.clearAllCanvas();
-        this.drawBoard();
-        this.drawStones();
-        this.drawMarkup();
-        if (this.options.showOwnership)
-            this.drawOwnership();
-        this.drawCursor();
-        if (this.options.showAnalysis)
-            this.drawAnalysis();
+        this.dirtyLayers = 255 /* Layer.All */;
+        this.renderChanges();
+    };
+    GhostBan.prototype.renderChanges = function () {
+        var _a, _b;
+        if (!((_a = this.canvas) === null || _a === void 0 ? void 0 : _a.width))
+            return;
+        var layers = this.dirtyLayers;
+        this.dirtyLayers = 0 /* Layer.None */;
+        if (layers & 1 /* Layer.Geometry */) {
+            if (this.mat[0])
+                this.options.boardSize = this.mat[0].length;
+            this.zoomBoard(this.options.zoom);
+        }
+        if (layers & 2 /* Layer.Board */)
+            this.drawBoard();
+        if (layers & 4 /* Layer.Stones */)
+            this.drawStones();
+        if (layers & 8 /* Layer.Markup */)
+            this.drawMarkup();
+        if (layers & 16 /* Layer.Cursor */)
+            this.drawCursor();
+        if (layers & 32 /* Layer.Analysis */) {
+            if (this.options.showAnalysis && this.analysis)
+                this.drawAnalysis();
+            else
+                this.clearAnalysisCanvas();
+        }
+        if (layers & 64 /* Layer.Ownership */) {
+            if (this.options.showOwnership && ((_b = this.analysis) === null || _b === void 0 ? void 0 : _b.ownership))
+                this.drawOwnership();
+            else
+                this.clearOwnershipCanvas();
+        }
+        if (layers & 128 /* Layer.Effects */) {
+            this.effects = [];
+            this.clearCanvas(this.effectCanvas);
+        }
     };
     GhostBan.prototype.renderInOneCanvas = function (canvas) {
         if (canvas === void 0) { canvas = this.canvas; }
-        this.clearAllCanvas();
+        this.clearCanvas(canvas);
         this.drawBoard(canvas, false);
         this.drawStones(this.mat, canvas, false);
         this.drawMarkup(this.mat, this.markup, canvas, false);
@@ -5792,6 +5960,7 @@ exports.calcMatAndMarkup = calcMatAndMarkup;
 exports.calcMost = calcMost;
 exports.calcOffset = calcOffset;
 exports.calcPartialArea = calcPartialArea;
+exports.calcPosition = calcPosition;
 exports.calcPreventMoveMat = calcPreventMoveMat;
 exports.calcPreventMoveMatForDisplayOnly = calcPreventMoveMatForDisplayOnly;
 exports.calcScoreDiff = calcScoreDiff;
@@ -5799,6 +5968,7 @@ exports.calcScoreDiffText = calcScoreDiffText;
 exports.calcTsumegoFrame = calcTsumegoFrame;
 exports.calcVariationsMarkup = calcVariationsMarkup;
 exports.calcVisibleArea = calcVisibleArea;
+exports.calcVisibleAreaMat = calcVisibleAreaMat;
 exports.calcWinrateDiff = calcWinrateDiff;
 exports.calcWinrateDiffText = calcWinrateDiffText;
 exports.canMove = canMove;
@@ -5814,6 +5984,7 @@ exports.extractBoardSize = extractBoardSize;
 exports.extractPAI = extractPAI;
 exports.extractPI = extractPI;
 exports.findProp = findProp;
+exports.findPropertyEnd = findPropertyEnd;
 exports.findProps = findProps;
 exports.genMove = genMove;
 exports.getDeduplicatedProps = getDeduplicatedProps;
@@ -5869,5 +6040,6 @@ exports.sgfToA1 = sgfToA1;
 exports.sgfToPos = sgfToPos;
 exports.showA1Moves = showA1Moves;
 exports.showKi = showKi;
+exports.tryMove = tryMove;
 exports.zeros = zeros;
 //# sourceMappingURL=index.js.map
