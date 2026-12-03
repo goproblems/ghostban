@@ -18,7 +18,19 @@
   },
   "unpkg": "build/index.min.js",
   "jsdelivr": "build/index.min.js",
-  "repository": "git@github.com:ghost-go/ghostban.git",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/goproblems/ghostban.git"
+  },
+  "files": [
+    "build",
+    "*.ts",
+    "!jest.config.ts",
+    "core",
+    "effects",
+    "markups",
+    "stones"
+  ],
   "author": "BAI TIANLIANG",
   "license": "MIT",
   "scripts": {

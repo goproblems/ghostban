@@ -1,0 +1,125 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Advance the alpha version or retry the current tag
+        type: choice
+        required: true
+        default: alpha
+        options:
+          - alpha
+          - current
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Select release version
+        id: version
+        env:
+          VERSION_BUMP: ${{ inputs.bump }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$ ]]; then
+            echo "::error::Expected an alpha version in package.json, found $version"
+            exit 1
+          fi
+
+          case "$VERSION_BUMP" in
+            alpha)
+              npm version prerelease --preid=alpha --no-git-tag-version --ignore-scripts
+              version=$(node -p "require('./package.json').version")
+              if git show-ref --verify --quiet "refs/tags/v$version"; then
+                echo "::error::v$version already exists"
+                exit 1
+              fi
+              ;;
+            current)
+              git checkout --detach "refs/tags/v$version"
+              ;;
+            *)
+              echo "::error::Invalid version increment"
+              exit 1
+              ;;
+          esac
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+      - name: Install dependencies
+        run: node .yarn/releases/yarn-berry.cjs install --immutable
+      - name: Run tests
+        run: npm test -- --runInBand --watchman=false
+      - name: Build release
+        if: inputs.bump == 'alpha'
+        run: npm run build
+      - name: Pack and verify npm distribution
+        id: package
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          npm pack --ignore-scripts --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/package-pack.json"
+          node --input-type=module <<'NODE'
+          import {appendFileSync, readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+
+          const [packed] = JSON.parse(readFileSync(join(process.env.RUNNER_TEMP, 'package-pack.json'), 'utf8'));
+          const files = new Set(packed.files.map(file => file.path));
+          const required = ['LICENSE', 'package.json', 'index.ts', 'build/index.d.ts', 'build/index.esm.js', 'build/index.js', 'build/index.mjs', 'build/index.min.js'];
+          const missing = required.filter(file => !files.has(file));
+
+          if (packed.name !== 'ghostban' || packed.version !== process.env.RELEASE_VERSION || missing.length) {
+            throw new Error(`Unexpected npm distribution: ${packed.id}. Missing files: ${missing.join(', ')}`);
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `filename=${packed.filename}\nintegrity=${packed.integrity}\n`);
+          NODE
+      - name: Commit built release and create tag
+        if: inputs.bump == 'alpha'
+        env:
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json build
+          git commit -m "Release $RELEASE_TAG"
+          git tag -a "$RELEASE_TAG" -m "Release $RELEASE_TAG"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$RELEASE_TAG"
+      - name: Publish alpha to npm using OIDC
+        env:
+          PACKAGE_FILENAME: ${{ steps.package.outputs.filename }}
+          PACKAGE_INTEGRITY: ${{ steps.package.outputs.integrity }}
+          RELEASE_VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          published_integrity=$(npm view "ghostban@$RELEASE_VERSION" dist.integrity 2>/dev/null || true)
+          if [ -z "$published_integrity" ]; then
+            npm publish "$RUNNER_TEMP/$PACKAGE_FILENAME" --access public --tag alpha
+          elif [ "$published_integrity" != "$PACKAGE_INTEGRITY" ]; then
+            echo "::error::ghostban@$RELEASE_VERSION exists with different package contents"
+            exit 1
+          fi
+      - name: Create GitHub prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --verify-tag --prerelease --title "$RELEASE_TAG" --generate-notes
+          fi
